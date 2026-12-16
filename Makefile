@@ -69,6 +69,14 @@ valgrind:
 		echo "== valgrind: test_nes" && valgrind -q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
 		--error-exitcode=1 build/docker/test_nes | tail -1'
 
+## window: build build/gcc/vanes, the raylib frontend (needs raylib; pkg-config finds it)
+.PHONY: window
+window: build/gcc/vanes
+
+build/gcc/vanes: src/main_raylib.c $(CORE) $(HEADERS)
+	@mkdir -p $(@D)
+	gcc $(CFLAGS) src/main_raylib.c $(CORE) -o $@ -lm $$(pkg-config --cflags --libs raylib)
+
 ## nestest: run nestest against its log; ROMS=dir holding nestest.nes and nestest.log (default: the probe collection)
 ROMS ?= /home/avic/projects/probe/nes-test-roms/other
 .PHONY: nestest

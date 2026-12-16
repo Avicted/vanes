@@ -5,8 +5,14 @@ An NES emulator in C11, built as a showcase for the single-header libraries in
 `third_party/va/` (see `third_party/va/VERSION` for the commit); `make vendor` refreshes them from
 `../va_c_libs`.
 
-Status: milestone 1 of 5 (`make nestest` passes: all 8991 instructions match the reference log). The cartridge loader (iNES and NES 2.0), NROM and a cycle-counted 6502 with
-the stable undocumented opcodes work and are tested. There is no PPU, APU or window yet.
+Status: milestone 2 of 5. The cartridge loader (iNES and NES 2.0), NROM, a cycle-counted 6502 with the
+stable undocumented opcodes (`make nestest` passes), the PPU (backgrounds, sprites, scrolling, sprite-0
+hit, OAM DMA), the controllers and a raylib window work. NROM games play. There is no APU (no sound) yet,
+and only mapper 0.
+
+The PPU runs a dot at a time but the CPU is stepped a whole instruction at a time, with the PPU catching
+up afterwards (3 dots per CPU cycle). That is enough for games; the cycle-exact `$2002`/NMI races that
+`vbl_clear_time` and `ppu_vbl_nmi` test are not emulated yet.
 
 ## Build
 
@@ -17,9 +23,15 @@ make valgrind   # in the va_c_libs dev image (valgrind crashes natively on some 
 make analyze    # gcc -fanalyzer and clang-tidy
 make format     # clang-format
 make headless   # build/gcc/vanes-headless
+make window     # build/gcc/vanes, the raylib frontend
 ```
 
+`build/gcc/vanes ROM.nes` opens a window. Keys: arrows, `Z` = B, `X` = A, `Enter` = Start, right `Shift` =
+Select, `R` = reset, `Esc` = quit.
+
 `vanes-headless ROM.nes` prints what the cartridge is. `--steps N` runs N instructions.
+`--frames N` runs N frames, prints a `va_hash` fingerprint of the last picture, and `--ppm out.ppm` also
+writes it. `--blargg` runs a test ROM that reports through `$6000` and prints its verdict.
 `--nestest nestest.log` runs the nestest ROM from `$C000` and compares registers and cycles with the
 reference log before every instruction (neither file is included; get them from the nestest
 distribution).
@@ -30,7 +42,7 @@ distribution).
 |---|---|
 | `va_arena` | The whole machine (the console, cartridge copies, mapper registry) lives in one arena that `nes_destroy` frees. |
 | `va_bits` | Status flags, iNES header fields, little-endian operands and vectors. |
-| `va_hash` | ROM fingerprint over PRG and CHR (the header is left out). |
+| `va_hash` | ROM fingerprint over PRG and CHR (the header is left out); picture fingerprint in `--frames`. |
 | `va_map` | Mapper number to board table. |
 | `va_vec` | ROM file bytes. |
 | `va_string` | The nestest log parser. |

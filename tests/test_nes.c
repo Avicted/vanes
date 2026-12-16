@@ -5,6 +5,8 @@
 
 #include "nes.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // ---- a flat bus -------------------------------------------------------------------------------
@@ -760,6 +762,194 @@ test_missing_file(va_test_t *t)
 	VA_VEC_DESTROY(&bytes);
 }
 
+// ---- the PPU, controllers and DMA -------------------------------------------------------------
+
+// A console around a ROM whose code is a run of NOPs. (The images built here are always valid.)
+static nes_t *
+console(rom_spec_t spec)
+{
+	const uint8_t code[] = {0xEA};
+	const size_t n = build_rom(rom_buf, sizeof rom_buf, spec, code, sizeof code);
+	nes_t *nes = NULL;
+	if (nes_create(&nes, rom_buf, n) != NES_OK)
+	{
+		fputs("test setup: cannot build a console\n", stderr);
+		exit(1);
+	}
+	return nes;
+}
+
+static void
+set_vram_addr(nes_t *nes, uint16_t addr)
+{
+	(void)nes_read(nes, 0x2002); // resets the write toggle
+	nes_write(nes, 0x2006, (uint8_t)(addr >> 8));
+	nes_write(nes, 0x2006, (uint8_t)addr);
+}
+
+static void
+test_ppu_data_port_is_buffered(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 1, 0}); // vertical mirroring, CHR-RAM
+	set_vram_addr(nes, 0x2000);
+	nes_write(nes, 0x2007, 0x11);
+	nes_write(nes, 0x2007, 0x22);
+	set_vram_addr(nes, 0x2000);
+	(void)nes_read(nes, 0x2007);					// the first read returns the stale buffer
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x2007), 0x11); // and fills it with the next byte
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x2007), 0x22);
+
+	nes_write(nes, 0x2000, 0x04); // +32 per access
+	set_vram_addr(nes, 0x2000);
+	nes_write(nes, 0x2007, 0xAA);
+	nes_write(nes, 0x2007, 0xBB);
+	VA_TEST_INT_EQ(t, nes->ppu.vram[0x000], 0xAA);
+	VA_TEST_INT_EQ(t, nes->ppu.vram[0x020], 0xBB);
+	nes_destroy(nes);
+}
+
+static void
+test_ppu_palette_mirrors_and_is_not_buffered(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	set_vram_addr(nes, 0x3F10);
+	nes_write(nes, 0x2007, 0x21); // $3F10 is the same byte as $3F00
+	set_vram_addr(nes, 0x3F00);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x2007) & 0x3F, 0x21);
+	set_vram_addr(nes, 0x3F04);
+	nes_write(nes, 0x2007, 0x05);
+	set_vram_addr(nes, 0x3F14);
+	nes_write(nes, 0x2007, 0x06); // $3F14 mirrors $3F04
+	set_vram_addr(nes, 0x3F04);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x2007) & 0x3F, 0x06);
+	nes_destroy(nes);
+}
+
+static void
+test_ppu_nametable_mirroring(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0}); // horizontal: $2000 = $2400, $2800 = $2C00
+	set_vram_addr(nes, 0x2000);
+	nes_write(nes, 0x2007, 0x5A);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x2400), 0x5A);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x2800), 0x00);
+	nes_destroy(nes);
+
+	nes = console((rom_spec_t){1, 0, 1, 0}); // vertical: $2000 = $2800
+	nes_ppu_write(&nes->ppu, 0x2000, 0x77);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x2800), 0x77);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x2400), 0x00);
+	nes_destroy(nes);
+}
+
+static void
+test_ppu_pattern_tables_come_from_the_cartridge(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0}); // CHR-RAM: writable
+	nes_ppu_write(&nes->ppu, 0x0123, 0x9C);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0123), 0x9C);
+	nes_destroy(nes);
+
+	nes = console((rom_spec_t){1, 1, 0, 0}); // CHR-ROM: writes are ignored
+	const uint8_t before = nes_ppu_read(&nes->ppu, 0x0123);
+	nes_ppu_write(&nes->ppu, 0x0123, (uint8_t)(before ^ 0xFFu));
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0123), before);
+	nes_destroy(nes);
+}
+
+static void
+test_ppu_vblank_and_nmi(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_ppu_t *p = &nes->ppu;
+	while (!(p->scanline == 241 && p->dot == 1))
+	{
+		nes_ppu_tick(p);
+	}
+	VA_TEST_INT_EQ(t, p->status & NES_STATUS_VBLANK, 0); // set during the tick that starts at 241/1
+	nes_ppu_tick(p);
+	VA_TEST_FALSE(t, p->nmi); // NMI is disabled
+	VA_TEST_TRUE(t, (nes_read(nes, 0x2002) & 0x80) != 0);
+	VA_TEST_FALSE(t, (nes_read(nes, 0x2002) & 0x80) != 0); // reading cleared it
+	nes_write(nes, 0x2000, 0x80);						   // vblank was acknowledged by the $2002 read, so no NMI
+	VA_TEST_FALSE(t, p->nmi);
+	nes_destroy(nes);
+
+	nes = console((rom_spec_t){1, 0, 0, 0});
+	p = &nes->ppu;
+	nes_write(nes, 0x2000, 0x80);
+	while (!p->nmi)
+	{
+		nes_ppu_tick(p);
+	}
+	VA_TEST_INT_EQ(t, p->scanline, 241);
+	nes_destroy(nes);
+}
+
+static void
+test_ppu_vblank_clears_on_the_pre_render_line(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_ppu_t *p = &nes->ppu;
+	while (!(p->scanline == 261 && p->dot == 0))
+	{
+		nes_ppu_tick(p);
+	}
+	p->status = 0xE0;
+	nes_ppu_tick(p);
+	nes_ppu_tick(p);
+	VA_TEST_INT_EQ(t, p->status & 0xE0, 0);
+	nes_destroy(nes);
+}
+
+static void
+test_ppu_frame_takes_29780_cycles(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_run_frame(nes);
+	const uint64_t first = nes->cpu.cycles;
+	nes_run_frame(nes);
+	const uint64_t frame = nes->cpu.cycles - first;
+	// 341 * 262 / 3 = 29780.67; the CPU instruction granularity adds a few cycles of slack.
+	VA_TEST_TRUE(t, frame >= 29778 && frame <= 29784);
+	nes_destroy(nes);
+}
+
+static void
+test_oam_dma_copies_a_page_and_stalls(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	for (unsigned i = 0; i < 256; i++)
+	{
+		nes->ram[0x200 + i] = (uint8_t)(i ^ 0x5Au);
+	}
+	nes_write(nes, 0x4014, 0x02);
+	VA_TEST_INT_EQ(t, nes->ppu.oam[0], 0x5A);
+	VA_TEST_INT_EQ(t, nes->ppu.oam[255], 0xFF ^ 0x5A);
+	VA_TEST_TRUE(t, nes->dma_stall == 513 || nes->dma_stall == 514);
+	const unsigned stall = nes->dma_stall;
+	VA_TEST_INT_EQ(t, nes_step(nes), 2 + (int)stall); // the NOP and the DMA time
+	VA_TEST_INT_EQ(t, nes->dma_stall, 0);
+	nes_destroy(nes);
+}
+
+static void
+test_controller_shift_order(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes->pad[0] = NES_BTN_A | NES_BTN_START | NES_BTN_RIGHT;
+	nes_write(nes, 0x4016, 1);
+	nes_write(nes, 0x4016, 0);
+	const unsigned want[8] = {1, 0, 0, 1, 0, 0, 0, 1}; // A B Select Start Up Down Left Right
+	for (unsigned i = 0; i < 8; i++)
+	{
+		VA_TEST_INT_EQ(t, nes_read(nes, 0x4016) & 1u, want[i]);
+	}
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4016) & 1u, 1); // a real pad reads 1s afterwards
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4017) & 1u, 0); // the second pad has nothing held
+	nes_destroy(nes);
+}
+
 int
 main(void)
 {
@@ -797,6 +987,15 @@ main(void)
 		VA_TEST_CASE(test_nrom_16k_is_mirrored),
 		VA_TEST_CASE(test_open_bus_returns_the_last_value),
 		VA_TEST_CASE(test_missing_file),
+		VA_TEST_CASE(test_ppu_data_port_is_buffered),
+		VA_TEST_CASE(test_ppu_palette_mirrors_and_is_not_buffered),
+		VA_TEST_CASE(test_ppu_nametable_mirroring),
+		VA_TEST_CASE(test_ppu_pattern_tables_come_from_the_cartridge),
+		VA_TEST_CASE(test_ppu_vblank_and_nmi),
+		VA_TEST_CASE(test_ppu_vblank_clears_on_the_pre_render_line),
+		VA_TEST_CASE(test_ppu_frame_takes_29780_cycles),
+		VA_TEST_CASE(test_oam_dma_copies_a_page_and_stalls),
+		VA_TEST_CASE(test_controller_shift_order),
 	};
 	return VA_TEST_RUN(cases);
 }

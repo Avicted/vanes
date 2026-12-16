@@ -13,6 +13,9 @@ typedef struct nes_mapper_ops_s
 	bool (*init)(nes_cart_t *cart, va_arena_t *arena);
 	uint8_t (*cpu_read)(nes_cart_t *cart, uint16_t addr, uint8_t open_bus);
 	void (*cpu_write)(nes_cart_t *cart, uint16_t addr, uint8_t value);
+	// The pattern tables, $0000-$1FFF on the PPU bus.
+	uint8_t (*ppu_read)(nes_cart_t *cart, uint16_t addr);
+	void (*ppu_write)(nes_cart_t *cart, uint16_t addr, uint8_t value);
 } nes_mapper_ops_t;
 
 // A loaded cartridge: the parsed header plus private copies of the ROM, so the file buffer can go.
@@ -21,6 +24,7 @@ struct nes_cart_s
 	nes_header_t header; // prg and chr are repointed at the copies below
 	uint8_t *prg_ram;	 // header.prg_ram_size bytes
 	uint8_t *chr_ram;	 // header.chr_ram_size bytes
+	nes_mirror_t mirror; // starts as the header's; a board with mirroring control changes it
 	const nes_mapper_ops_t *ops;
 	void *state;
 };

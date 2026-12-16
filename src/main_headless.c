@@ -1,5 +1,6 @@
-// vanes-headless: runs a ROM without a window. For now: print what the cartridge is, run a number of
-// instructions, and check the CPU against the nestest log.
+// vanes-headless: runs a ROM without a window: print what the cartridge is, run a number of
+// instructions or frames, dump the picture, check the CPU against the nestest log, or run a blargg
+// test ROM to its verdict.
 #include "nes.h"
 
 #include <stdio.h>
@@ -9,7 +10,8 @@
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: vanes-headless ROM.nes [--steps N] [--nestest nestest.log]\n");
+	fprintf(stderr, "usage: vanes-headless ROM.nes [--steps N] [--frames N [--ppm out.ppm]] [--blargg] "
+					"[--nestest nestest.log]\n");
 }
 
 static void
@@ -109,17 +111,82 @@ run_nestest(nes_t *nes, const char *log_path)
 	return status;
 }
 
+// Writes the framebuffer as a binary PPM.
+static bool
+write_ppm(const nes_ppu_t *ppu, const char *path)
+{
+	FILE *f = fopen(path, "wb");
+	if (f == NULL)
+	{
+		return false;
+	}
+	(void)fprintf(f, "P6\n%d %d\n255\n", NES_SCREEN_W, NES_SCREEN_H);
+	for (size_t i = 0; i < sizeof ppu->fb; i++)
+	{
+		const uint32_t rgb = nes_palette_rgb[ppu->fb[i] & 0x3Fu];
+		const uint8_t px[3] = {(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb};
+		(void)fwrite(px, 1, sizeof px, f);
+	}
+	return fclose(f) == 0;
+}
+
+// Blargg's newer test ROMs report through PRG-RAM: $6001-$6003 hold DE B0 61 once the protocol is
+// live, $6000 is $80 while the test runs and the result code after it, and $6004 is a text message.
+static int
+run_blargg(nes_t *nes, long max_frames)
+{
+	bool started = false;
+	for (long frame = 0; frame < max_frames; frame++)
+	{
+		nes_run_frame(nes);
+		const bool live =
+			nes_read(nes, 0x6001) == 0xDE && nes_read(nes, 0x6002) == 0xB0 && nes_read(nes, 0x6003) == 0x61;
+		const unsigned code = nes_read(nes, 0x6000);
+		if (live && code == 0x80)
+		{
+			started = true;
+		}
+		else if (live && code != 0x80 && (started || code != 0))
+		{
+			printf("blargg: result %02X after %ld frames\n", code, frame + 1);
+			for (uint16_t a = 0x6004; a < 0x7000 && nes_read(nes, a) != 0; a++)
+			{
+				putchar(nes_read(nes, a));
+			}
+			putchar('\n');
+			return code == 0 ? 0 : 1;
+		}
+	}
+	fprintf(stderr, "blargg: no verdict after %ld frames (this ROM may report on screen instead)\n", max_frames);
+	return 3;
+}
+
 int
 main(int argc, char **argv)
 {
 	const char *rom_path = NULL;
 	const char *nestest_log = NULL;
+	const char *ppm_path = NULL;
 	long steps = 0;
+	long frames = 0;
+	bool blargg = false;
 	for (int i = 1; i < argc; i++)
 	{
 		if (strcmp(argv[i], "--steps") == 0 && i + 1 < argc)
 		{
 			steps = strtol(argv[++i], NULL, 10);
+		}
+		else if (strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
+		{
+			frames = strtol(argv[++i], NULL, 10);
+		}
+		else if (strcmp(argv[i], "--ppm") == 0 && i + 1 < argc)
+		{
+			ppm_path = argv[++i];
+		}
+		else if (strcmp(argv[i], "--blargg") == 0)
+		{
+			blargg = true;
 		}
 		else if (strcmp(argv[i], "--nestest") == 0 && i + 1 < argc)
 		{
@@ -164,6 +231,25 @@ main(int argc, char **argv)
 	if (nestest_log != NULL)
 	{
 		status = run_nestest(nes, nestest_log);
+	}
+	else if (blargg)
+	{
+		status = run_blargg(nes, frames > 0 ? frames : 3000);
+	}
+	else if (frames > 0)
+	{
+		for (long i = 0; i < frames; i++)
+		{
+			nes_run_frame(nes);
+		}
+		// A fingerprint of the last picture: a cheap way to notice that rendering changed.
+		printf("after %ld frames: picture %016llX\n", frames,
+			   (unsigned long long)va_hash_fnv1a64(nes->ppu.fb, sizeof nes->ppu.fb));
+		if (ppm_path != NULL && !write_ppm(&nes->ppu, ppm_path))
+		{
+			fprintf(stderr, "cannot write %s\n", ppm_path);
+			status = 1;
+		}
 	}
 	else
 	{

@@ -6,6 +6,20 @@
 #include "cart.h"
 #include "cpu.h"
 #include "mappers.h"
+#include "ppu.h"
+
+// Controller buttons, in the order the pad shifts them out.
+enum
+{
+	NES_BTN_A = 0x01,
+	NES_BTN_B = 0x02,
+	NES_BTN_SELECT = 0x04,
+	NES_BTN_START = 0x08,
+	NES_BTN_UP = 0x10,
+	NES_BTN_DOWN = 0x20,
+	NES_BTN_LEFT = 0x40,
+	NES_BTN_RIGHT = 0x80
+};
 
 typedef struct nes_s
 {
@@ -13,7 +27,12 @@ typedef struct nes_s
 	va_map_t mappers;
 	nes_cart_t cart;
 	nes_cpu_t cpu;
+	nes_ppu_t ppu;
 	uint8_t ram[2048];
+	uint8_t pad[2];		  // the buttons held right now (the frontend writes this)
+	uint8_t pad_shift[2]; // what the program reads out of $4016 / $4017
+	bool pad_strobe;
+	unsigned dma_stall; // CPU cycles an OAM DMA still has to take
 	uint8_t open_bus;
 	uint64_t fingerprint; // of the PRG and CHR data
 } nes_t;
@@ -28,9 +47,14 @@ nes_destroy(nes_t *nes);
 void
 nes_reset(nes_t *nes);
 
-// One CPU instruction. Returns the CPU cycles it took.
+// One CPU instruction (plus an OAM DMA it started), then the PPU catches up: 3 dots per CPU cycle.
+// Returns the CPU cycles taken.
 int
 nes_step(nes_t *nes);
+
+// Runs until the PPU finishes a frame (it enters vblank).
+void
+nes_run_frame(nes_t *nes);
 
 uint8_t
 nes_read(nes_t *nes, uint16_t addr);

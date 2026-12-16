@@ -36,7 +36,26 @@ nrom_cpu_write(nes_cart_t *cart, uint16_t addr, uint8_t value)
 	}
 }
 
-static const nes_mapper_ops_t nrom = {"NROM", nrom_init, nrom_cpu_read, nrom_cpu_write};
+static uint8_t
+nrom_ppu_read(nes_cart_t *cart, uint16_t addr)
+{
+	if (cart->header.chr_size != 0)
+	{
+		return cart->header.chr[addr % cart->header.chr_size];
+	}
+	return cart->chr_ram[addr % cart->header.chr_ram_size];
+}
+
+static void
+nrom_ppu_write(nes_cart_t *cart, uint16_t addr, uint8_t value)
+{
+	if (cart->header.chr_size == 0)
+	{
+		cart->chr_ram[addr % cart->header.chr_ram_size] = value;
+	}
+}
+
+static const nes_mapper_ops_t nrom = {"NROM", nrom_init, nrom_cpu_read, nrom_cpu_write, nrom_ppu_read, nrom_ppu_write};
 
 // ---- the registry ----------------------------------------------------------------------------
 
@@ -94,6 +113,7 @@ nes_cart_load(nes_cart_t *cart, va_arena_t *arena, va_map_t *registry, const uin
 
 	memset(cart, 0, sizeof *cart);
 	cart->header = header;
+	cart->mirror = header.mirror;
 	cart->ops = ops;
 	uint8_t *prg = copy_bytes(arena, header.prg, header.prg_size);
 	uint8_t *chr = header.chr != NULL ? copy_bytes(arena, header.chr, header.chr_size) : NULL;
