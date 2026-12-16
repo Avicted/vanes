@@ -11,8 +11,50 @@ static void
 usage(void)
 {
 	fprintf(stderr, "usage: vanes-headless ROM.nes [--steps N] [--frames N [--ppm out.ppm]] [--blargg] "
-					"[--wav out.wav] "
+					"[--wav out.wav] [--press FRAME:BUTTONS,...] "
 					"[--nestest nestest.log]\n");
+}
+
+// --press 120:S,125:,300:RA : from frame 120 hold Start, from 125 nothing, from 300 Right and A. The letters
+// are A B E (select) S (start) U D L R.
+#define MAX_PRESSES 256
+
+typedef struct press_s
+{
+	long frame;
+	uint8_t buttons;
+} press_t;
+
+static size_t
+parse_presses(const char *spec, press_t *out)
+{
+	size_t n = 0;
+	while (*spec != '\0' && n < MAX_PRESSES)
+	{
+		char *end = NULL;
+		const long frame = strtol(spec, &end, 10);
+		if (end == spec || *end != ':')
+		{
+			return (size_t)-1;
+		}
+		uint8_t buttons = 0;
+		for (spec = end + 1; *spec != '\0' && *spec != ','; spec++)
+		{
+			const char *letters = "ABESUDLR";
+			const char *at = strchr(letters, *spec);
+			if (at == NULL)
+			{
+				return (size_t)-1;
+			}
+			buttons |= (uint8_t)(1u << (at - letters));
+		}
+		out[n++] = (press_t){frame, buttons};
+		if (*spec == ',')
+		{
+			spec++;
+		}
+	}
+	return *spec == '\0' ? n : (size_t)-1;
 }
 
 static void
@@ -243,6 +285,8 @@ main(int argc, char **argv)
 	long steps = 0;
 	long frames = 0;
 	bool blargg = false;
+	press_t presses[MAX_PRESSES];
+	size_t press_count = 0;
 	for (int i = 1; i < argc; i++)
 	{
 		if (strcmp(argv[i], "--steps") == 0 && i + 1 < argc)
@@ -260,6 +304,15 @@ main(int argc, char **argv)
 		else if (strcmp(argv[i], "--wav") == 0 && i + 1 < argc)
 		{
 			wav_path = argv[++i];
+		}
+		else if (strcmp(argv[i], "--press") == 0 && i + 1 < argc)
+		{
+			press_count = parse_presses(argv[++i], presses);
+			if (press_count == (size_t)-1)
+			{
+				fprintf(stderr, "bad --press (expected FRAME:BUTTONS,...)\n");
+				return 2;
+			}
 		}
 		else if (strcmp(argv[i], "--blargg") == 0)
 		{
@@ -329,8 +382,13 @@ main(int argc, char **argv)
 			nes_destroy(nes);
 			return 1;
 		}
+		size_t next_press = 0;
 		for (long i = 0; i < frames; i++)
 		{
+			while (next_press < press_count && presses[next_press].frame <= i)
+			{
+				nes->pad[0] = presses[next_press++].buttons;
+			}
 			nes_run_frame(nes);
 			if (wav.f != NULL)
 			{
@@ -345,6 +403,7 @@ main(int argc, char **argv)
 		// A fingerprint of the last picture: a cheap way to notice that rendering changed.
 		printf("after %ld frames: picture %016llX\n", frames,
 			   (unsigned long long)va_hash_fnv1a64(nes->ppu.fb, sizeof nes->ppu.fb));
+		print_regs(stdout, nes);
 		if (ppm_path != NULL && !write_ppm(&nes->ppu, ppm_path))
 		{
 			fprintf(stderr, "cannot write %s\n", ppm_path);

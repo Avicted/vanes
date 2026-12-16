@@ -5,12 +5,15 @@ An NES emulator in C11, built as a showcase for the single-header libraries in
 `third_party/va/` (see `third_party/va/VERSION` for the commit); `make vendor` refreshes them from
 `../va_c_libs`.
 
-Status: milestones 1 to 4 of 5 are done; the last one (accuracy and frontend polish) is under way, see
+Status: milestones 1 to 4 of 5 are done; the last one (accuracy and frontend polish) is largely done, see
 `docs/ROADMAP.md`. The cartridge loader (iNES and NES 2.0), NROM, a cycle-counted 6502 with the
 stable undocumented opcodes (`make nestest` passes), the PPU (backgrounds, sprites, scrolling, sprite-0
 hit, OAM DMA), the controllers, the APU (pulse, triangle, noise, DMC, frame counter and IRQs, mixed and
-filtered to 48 kHz) and a raylib window with sound work. Mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3 with its scanline IRQ),
-7 (AxROM) and 66 (GxROM) are implemented, and battery-backed PRG-RAM is saved to `<rom>.sav` on exit.
+filtered to 48 kHz) and a raylib window with sound work. Mappers 0 (NROM), 1 (MMC1, with the back-to-back write filter and the PRG-RAM disable bit), 2 (UxROM), 3 (CNROM),
+4 (MMC3 with its scanline IRQ), 7 (AxROM), 9 (MMC2), 10 (MMC4), 11 (Color Dreams), 34 (BNROM and NINA-001), 40 (the
+NTDEC SMB2 pirate board), 66 (GxROM), 69 (Sunsoft FME-7, without the 5B sound), 71 (Camerica), 79 (NINA-03/06),
+180 and 206 (Namco 108) are implemented, and battery-backed PRG-RAM is saved to `<rom>.sav` on exit. Super Mario
+Bros. 3 (MMC3 status bar split) and SMB2 Lost Levels (mapper 40) play. MMC5 and the Konami VRC boards are not done.
 
 The CPU ticks the PPU and APU on every bus access (two PPU dots before the access, one after), so register
 reads and writes land on the right dot. It does the dummy reads of indexed, implied and branch cycles, polls
@@ -30,14 +33,20 @@ make headless   # build/gcc/vanes-headless
 make window     # build/gcc/vanes, the raylib frontend
 ```
 
-`build/gcc/vanes ROM.nes` opens a window. Keys: arrows, `Z` = B, `X` = A, `Enter` = Start, right `Shift` =
-Select, `R` = reset, `P` = pause, `F11` or `Alt+Enter` = fullscreen, `F12` = screenshot (`vanes-N.png`),
-`Esc` = quit. The first gamepad works too (d-pad or left stick, south = A, west = B).
+`build/gcc/vanes [ROM.nes]` opens a window; with no argument it waits for a `.nes` file dropped on it (dropping
+another file later switches games and writes the battery save first). Keys: arrows, `Z` = B, `X` = A, `Enter` =
+Start, right `Shift` = Select, `R` = reset, `P` = pause, `F5` = save state, `F9` = load state (`<rom>.state`),
+`F11` or `Alt+Enter` = fullscreen, `F12` = screenshot (`vanes-N.png`), `Esc` = quit. The first connected gamepad
+works too, also when plugged in mid-game (d-pad or left stick, east = A, south or west = B, Back = Select,
+Start = Start). Without a sound device it runs silently at 60 frames a second.
 
 `vanes-headless ROM.nes` prints what the cartridge is. `--steps N` runs N instructions.
 `--frames N` runs N frames, prints a `va_hash` fingerprint of the last picture, and `--ppm out.ppm` also
 writes it. `--blargg` runs a test ROM that reports through `$6000` and prints its verdict.
 `--wav out.wav` (with `--frames`) writes the sound as a mono 48 kHz WAV.
+`--press 300:S,310:,600:RA` (with `--frames`) holds buttons from a frame on (`A B E`=select `S`=start `U D L R`),
+which gets real games past their title screens; `tests/run_games.sh OUTDIR ROM...` uses it to boot a pile of
+ROMs and write a picture of each.
 `--nestest nestest.log` runs the nestest ROM from `$C000` and compares registers and cycles with the
 reference log before every instruction (neither file is included; get them from the nestest
 distribution).
