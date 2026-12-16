@@ -4,6 +4,7 @@
 
 #include <raylib.h>
 #include <stdio.h>
+#include <string.h>
 
 #define SCALE		3
 #define AUDIO_CHUNK 1024 // samples handed to raylib at a time
@@ -15,6 +16,42 @@ static const struct
 } keymap[] = {{KEY_X, NES_BTN_A},		  {KEY_Z, NES_BTN_B},		 {KEY_RIGHT_SHIFT, NES_BTN_SELECT},
 			  {KEY_ENTER, NES_BTN_START}, {KEY_UP, NES_BTN_UP},		 {KEY_DOWN, NES_BTN_DOWN},
 			  {KEY_LEFT, NES_BTN_LEFT},	  {KEY_RIGHT, NES_BTN_RIGHT}};
+
+// The d-pad and buttons of the first gamepad, plus its left stick as a d-pad.
+static uint8_t
+gamepad_buttons(void)
+{
+	if (!IsGamepadAvailable(0))
+	{
+		return 0;
+	}
+	uint8_t pad = 0;
+	pad |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_DOWN) ? NES_BTN_A : 0;
+	pad |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_RIGHT_FACE_LEFT) ? NES_BTN_B : 0;
+	pad |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_MIDDLE_LEFT) ? NES_BTN_SELECT : 0;
+	pad |= IsGamepadButtonDown(0, GAMEPAD_BUTTON_MIDDLE_RIGHT) ? NES_BTN_START : 0;
+	const float ax = GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_X);
+	const float ay = GetGamepadAxisMovement(0, GAMEPAD_AXIS_LEFT_Y);
+	pad |= (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_UP) || ay < -0.5f) ? NES_BTN_UP : 0;
+	pad |= (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_DOWN) || ay > 0.5f) ? NES_BTN_DOWN : 0;
+	pad |= (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_LEFT) || ax < -0.5f) ? NES_BTN_LEFT : 0;
+	pad |= (IsGamepadButtonDown(0, GAMEPAD_BUTTON_LEFT_FACE_RIGHT) || ax > 0.5f) ? NES_BTN_RIGHT : 0;
+	return pad;
+}
+
+// "dir/Game (USA).nes" -> "Game (USA)"
+static void
+rom_title(const char *path, char *out, size_t cap)
+{
+	const char *base = strrchr(path, '/');
+	base = base ? base + 1 : path;
+	snprintf(out, cap, "%s", base);
+	char *dot = strrchr(out, '.');
+	if (dot && dot != out)
+	{
+		*dot = '\0';
+	}
+}
 
 int
 main(int argc, char **argv)
@@ -46,7 +83,11 @@ main(int argc, char **argv)
 	}
 
 	SetConfigFlags(FLAG_WINDOW_RESIZABLE);
-	InitWindow(NES_SCREEN_W * SCALE, NES_SCREEN_H * SCALE, "vanes");
+	char title[300] = "vanes";
+	char name[256];
+	rom_title(argv[1], name, sizeof name);
+	snprintf(title, sizeof title, "vanes - %s", name);
+	InitWindow(NES_SCREEN_W * SCALE, NES_SCREEN_H * SCALE, title);
 	SetWindowMinSize(NES_SCREEN_W, NES_SCREEN_H);
 	SetExitKey(KEY_ESCAPE);
 
@@ -62,6 +103,8 @@ main(int argc, char **argv)
 	const Texture2D tex = LoadTextureFromImage(image);
 	SetTextureFilter(tex, TEXTURE_FILTER_POINT);
 
+	bool paused = false;
+	int shots = 0;
 	while (!WindowShouldClose())
 	{
 		uint8_t pad = 0;
@@ -72,13 +115,26 @@ main(int argc, char **argv)
 				pad |= keymap[i].button;
 			}
 		}
-		nes->pad[0] = pad;
+		nes->pad[0] = pad | gamepad_buttons();
 		if (IsKeyPressed(KEY_R))
 		{
 			nes_reset(nes);
 		}
+		if (IsKeyPressed(KEY_P))
+		{
+			paused = !paused;
+			snprintf(title, sizeof title, paused ? "vanes - %s (paused)" : "vanes - %s", name);
+			SetWindowTitle(title);
+		}
+		if (IsKeyPressed(KEY_F11) || (IsKeyDown(KEY_LEFT_ALT) && IsKeyPressed(KEY_ENTER)))
+		{
+			ToggleBorderlessWindowed();
+		}
 
-		nes_run_frame(nes);
+		if (!paused)
+		{
+			nes_run_frame(nes);
+		}
 		for (size_t i = 0; i < sizeof nes->ppu.fb; i++)
 		{
 			const uint32_t rgb = nes_palette_rgb[nes->ppu.fb[i] & 0x3Fu];
@@ -105,6 +161,20 @@ main(int argc, char **argv)
 		ClearBackground(BLACK);
 		DrawTexturePro(tex, src, dst, (Vector2){0, 0}, 0, WHITE);
 		EndDrawing();
+
+		if (IsKeyPressed(KEY_F12))
+		{
+			// The NES picture alone, unscaled, as vanes-N.png in the current directory.
+			char shot[64];
+			snprintf(shot, sizeof shot, "vanes-%d.png", ++shots);
+			(void)ExportImage(image, shot);
+		}
+		if (paused)
+		{
+			// No frame was emulated, so there is no sound to wait for.
+			WaitTime(1.0 / 60);
+			continue;
+		}
 
 		for (;;)
 		{

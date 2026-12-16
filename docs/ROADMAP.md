@@ -63,8 +63,8 @@ How the timing works now, since later steps build on it:
   `ppu_vbl_nmi` first.
 
 Suggested next, in this order:
-1. Step 6, the frontend (fullscreen, gamepad, pause, screenshot, window title, save states): it is what a player
-   notices, and nothing else depends on it.
+1. Step 6, the frontend: fullscreen, gamepad, pause, screenshot and window title are in; save states remain
+   (a struct copy plus mapper state; check the arena layout first).
 2. Step 4, mapper leftovers, then step 5, APU accuracy (DMC DMA cost, `$4017` delay).
 3. The rest of step 3 (`$2007` and OAM reads while rendering, open bus decay, emphasis bits) when a ROM needs it:
    none of the ROMs run so far exercise them. Candidates: `blargg_ppu_tests_2005.09.15b`, `oam_stress`, `ppu_open_bus`.
