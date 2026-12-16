@@ -6,13 +6,14 @@
 #define NES_ARENA_RESERVE ((size_t)256 << 20)
 #define NES_ARENA_STEP	  ((size_t)1 << 20)
 
-// One CPU cycle of the rest of the machine: the APU once, the PPU three dots.
+// Where the CPU's bus access falls inside its cycle: the PPU has run this many of the cycle's 3 dots
+// by then, and runs the rest afterwards. 2 is what blargg's interrupt and vblank timing ROMs agree on.
+#define DOTS_BEFORE_ACCESS 2
+
 static void
-clock_cycle(nes_t *nes)
+run_dots(nes_t *nes, int dots)
 {
-	nes_apu_tick(&nes->apu);
-	nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < dots; i++)
 	{
 		nes_ppu_tick(&nes->ppu);
 		nes->cpu.irq = (nes->cpu.irq & ~NES_IRQ_MAPPER) | (nes->cart.irq ? NES_IRQ_MAPPER : 0u);
@@ -27,15 +28,25 @@ clock_cycle(nes_t *nes)
 // The CPU's per-cycle hook. A DMC sample fetch (started by the APU tick) stalls the CPU, so the
 // cycles it steals run here, on the machine, and count as CPU cycles.
 static void
-bus_tick(void *ctx)
+bus_tick(void *ctx, bool second_half)
 {
 	nes_t *nes = (nes_t *)ctx;
-	clock_cycle(nes);
+	if (second_half)
+	{
+		run_dots(nes, 3 - DOTS_BEFORE_ACCESS);
+		return;
+	}
+	nes_apu_tick(&nes->apu);
+	nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
+	run_dots(nes, DOTS_BEFORE_ACCESS);
 	while (nes->apu.dmc_stall != 0)
 	{
 		nes->apu.dmc_stall--;
 		nes->cpu.cycles++;
-		clock_cycle(nes);
+		run_dots(nes, 3 - DOTS_BEFORE_ACCESS);
+		nes_apu_tick(&nes->apu);
+		nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
+		run_dots(nes, DOTS_BEFORE_ACCESS);
 	}
 }
 
@@ -44,7 +55,8 @@ static void
 stolen_cycle(nes_t *nes)
 {
 	nes->cpu.cycles++;
-	bus_tick(nes);
+	bus_tick(nes, false);
+	bus_tick(nes, true);
 }
 
 // $4014: copies a page into OAM. A halt cycle (and one more to line up with a read cycle when the

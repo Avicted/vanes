@@ -180,16 +180,31 @@ nes_mode_operand_bytes(nes_mode_t mode)
 
 // ---- bus and flag helpers ---------------------------------------------------------------------
 
-// One CPU cycle: count it and let the rest of the machine run it.
+// One CPU cycle runs in two halves around its bus access: the machine is ticked up to the access, then
+// for the rest of the cycle. Lines that rise in a cycle are remembered as late for the interrupt poll.
+static void
+tick(nes_cpu_t *c, bool second_half)
+{
+	if (c->bus.tick == NULL)
+	{
+		return;
+	}
+	const bool nmi_before = c->nmi;
+	const uint32_t irq_before = c->irq;
+	c->bus.tick(c->bus.ctx, second_half);
+	const bool nmi_rose = c->nmi && !nmi_before;
+	const uint32_t irq_rose = c->irq & ~irq_before;
+	const bool keep = second_half || c->late_accum;
+	c->late_nmi = (keep && c->late_nmi) || nmi_rose;
+	c->late_irq = (keep ? c->late_irq : 0u) | irq_rose;
+}
+
 static void
 cycle(nes_cpu_t *c)
 {
 	c->cycles++;
 	c->spent++;
-	if (c->bus.tick != NULL)
-	{
-		c->bus.tick(c->bus.ctx);
-	}
+	tick(c, false);
 }
 
 // Runs the cycles of an instruction that had no bus access of their own (internal work, page
@@ -200,6 +215,7 @@ finish(nes_cpu_t *c, int cycles)
 	while (c->spent < (unsigned)cycles)
 	{
 		cycle(c);
+		tick(c, true);
 	}
 }
 
@@ -207,7 +223,9 @@ static uint8_t
 rd(nes_cpu_t *c, uint16_t addr)
 {
 	cycle(c);
-	return c->bus.read(c->bus.ctx, addr);
+	const uint8_t value = c->bus.read(c->bus.ctx, addr);
+	tick(c, true);
+	return value;
 }
 
 static void
@@ -215,6 +233,7 @@ wr(nes_cpu_t *c, uint16_t addr, uint8_t value)
 {
 	cycle(c);
 	c->bus.write(c->bus.ctx, addr, value);
+	tick(c, true);
 }
 
 static uint16_t
@@ -420,13 +439,31 @@ is_rmw(unsigned op)
 
 // ---- control ----------------------------------------------------------------------------------
 
+// The pushes and the vector fetch shared by IRQ, NMI and BRK (`brk` sets B in the pushed status). An NMI
+// that arrives before the vector is read takes over from an IRQ or a BRK.
+static void
+interrupt_tail(nes_cpu_t *c, uint16_t vector, bool brk)
+{
+	push16(c, c->pc);
+	if (vector != 0xFFFAu && c->nmi)
+	{
+		c->nmi = false;
+		vector = 0xFFFAu;
+	}
+	push(c, (uint8_t)(c->p | (1u << NES_FLAG_U) | (brk ? 1u << NES_FLAG_B : 0u)));
+	set_flag(c, NES_FLAG_I, true);
+	c->pc = rd16(c, vector);
+	// The first instruction of the handler always runs before the next interrupt is taken.
+	c->late_nmi = true;
+	c->late_irq = ~0u;
+}
+
 static int
 interrupt(nes_cpu_t *c, uint16_t vector)
 {
-	push16(c, c->pc);
-	push(c, (uint8_t)(va_bits_set64(c->p, NES_FLAG_U) & ~(1u << NES_FLAG_B)));
-	set_flag(c, NES_FLAG_I, true);
-	c->pc = rd16(c, vector);
+	(void)rd(c, c->pc);
+	(void)rd(c, c->pc);
+	interrupt_tail(c, vector, false);
 	finish(c, 7);
 	return 7;
 }
@@ -438,6 +475,10 @@ nes_cpu_reset(nes_cpu_t *c)
 	set_flag(c, NES_FLAG_I, true);
 	c->nmi = false;
 	c->irq = 0;
+	c->late_nmi = false;
+	c->late_irq = 0;
+	c->late_accum = false;
+	c->i_valid = false;
 	c->jammed = false;
 	// The reset sequence is not run through the bus tick: the PPU and APU have their own reset.
 	const uint8_t vec[2] = {c->bus.read(c->bus.ctx, 0xFFFC), c->bus.read(c->bus.ctx, 0xFFFD)};
@@ -467,8 +508,15 @@ branch(nes_cpu_t *c, bool taken, uint16_t target)
 	{
 		return 0;
 	}
-	(void)rd(c, c->pc);
 	const bool crossed = ((c->pc ^ target) & 0xFF00u) != 0;
+	if (crossed)
+	{
+		// The poll for this instruction happened after the operand fetch; later arrivals wait.
+		c->late_nmi = false;
+		c->late_irq = 0;
+		c->late_accum = true;
+	}
+	(void)rd(c, c->pc);
 	if (crossed)
 	{
 		(void)rd(c, (uint16_t)((c->pc & 0xFF00u) | (target & 0xFFu)));
@@ -497,15 +545,24 @@ nes_cpu_step(nes_cpu_t *c)
 		finish(c, 2);
 		return 2;
 	}
-	if (c->nmi)
+	// Whatever rose in the last cycle of the previous instruction is not seen yet.
+	const bool nmi_pending = c->nmi && !c->late_nmi;
+	const bool irq_pending = (c->irq & ~c->late_irq) != 0;
+	const bool i_seen = c->i_valid ? c->i_prev : flag(c, NES_FLAG_I);
+	c->late_nmi = false;
+	c->late_irq = 0;
+	c->late_accum = false;
+	c->i_valid = false;
+	if (nmi_pending)
 	{
 		c->nmi = false;
 		return interrupt(c, 0xFFFA);
 	}
-	if (c->irq != 0 && !flag(c, NES_FLAG_I))
+	if (irq_pending && !i_seen)
 	{
 		return interrupt(c, 0xFFFE);
 	}
+	const bool i_before = flag(c, NES_FLAG_I);
 
 	const nes_opinfo_t *info = &table[fetch(c)];
 	int cycles = info->cycles;
@@ -758,11 +815,8 @@ nes_cpu_step(nes_cpu_t *c)
 		c->pc = pull16(c);
 		break;
 	case OP_BRK:
-		c->pc++; // BRK is followed by a padding byte that RTI skips
-		push16(c, c->pc);
-		push(c, (uint8_t)(c->p | (1u << NES_FLAG_B) | (1u << NES_FLAG_U)));
-		set_flag(c, NES_FLAG_I, true);
-		c->pc = rd16(c, 0xFFFE);
+		(void)fetch(c); // BRK is followed by a padding byte that RTI skips
+		interrupt_tail(c, 0xFFFE, true);
 		break;
 	case OP_BCC:
 		cycles += branch(c, !flag(c, NES_FLAG_C), ea);
@@ -828,6 +882,11 @@ nes_cpu_step(nes_cpu_t *c)
 		break;
 	}
 
+	if (op == OP_CLI || op == OP_SEI || op == OP_PLP)
+	{
+		c->i_valid = true;
+		c->i_prev = i_before;
+	}
 	finish(c, cycles);
 	return cycles;
 }
