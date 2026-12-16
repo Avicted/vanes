@@ -1,6 +1,7 @@
 #include "nes.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define NES_ARENA_RESERVE ((size_t)256 << 20)
@@ -25,6 +26,16 @@ run_dots(nes_t *nes, int dots)
 	}
 }
 
+static void
+cart_tick(nes_t *nes)
+{
+	if (nes->cart.ops->cpu_tick != NULL)
+	{
+		nes->cart.ops->cpu_tick(&nes->cart);
+		nes->cpu.irq = (nes->cpu.irq & ~NES_IRQ_MAPPER) | (nes->cart.irq ? NES_IRQ_MAPPER : 0u);
+	}
+}
+
 // The CPU's per-cycle hook. A DMC sample fetch (started by the APU tick) stalls the CPU, so the
 // cycles it steals run here, on the machine, and count as CPU cycles.
 static void
@@ -37,6 +48,7 @@ bus_tick(void *ctx, bool second_half)
 		return;
 	}
 	nes_apu_tick(&nes->apu);
+	cart_tick(nes);
 	nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
 	run_dots(nes, DOTS_BEFORE_ACCESS);
 	while (nes->apu.dmc_stall != 0)
@@ -45,6 +57,7 @@ bus_tick(void *ctx, bool second_half)
 		nes->cpu.cycles++;
 		run_dots(nes, 3 - DOTS_BEFORE_ACCESS);
 		nes_apu_tick(&nes->apu);
+		cart_tick(nes);
 		nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
 		run_dots(nes, DOTS_BEFORE_ACCESS);
 	}
@@ -166,6 +179,7 @@ nes_write(nes_t *nes, uint16_t addr, uint8_t value)
 	}
 	else if (addr >= 0x4020u)
 	{
+		nes->cart.cycle = nes->cpu.cycles;
 		nes->cart.ops->cpu_write(&nes->cart, addr, value);
 	}
 }
@@ -285,6 +299,196 @@ nes_save_path(const char *rom_path, char *out, size_t cap)
 {
 	const int n = snprintf(out, cap, "%s.sav", rom_path);
 	return n > 0 && (size_t)n < cap;
+}
+
+bool
+nes_state_path(const char *rom_path, char *out, size_t cap)
+{
+	const int n = snprintf(out, cap, "%s.state", rom_path);
+	return n > 0 && (size_t)n < cap;
+}
+
+nes_err_t
+nes_write_file(const char *path, const uint8_t *data, size_t len)
+{
+	FILE *f = fopen(path, "wb");
+	if (f == NULL)
+	{
+		return NES_ERR_IO;
+	}
+	const size_t put = fwrite(data, 1, len, f);
+	return (fclose(f) == 0 && put == len) ? NES_OK : NES_ERR_IO;
+}
+
+// ---- save states -----------------------------------------------------------------------------
+
+#define STATE_MAGIC	  0x53534E56u // "VNSS"
+#define STATE_VERSION 1u
+
+typedef struct state_header_s
+{
+	uint32_t magic;
+	uint32_t version;
+	uint64_t fingerprint;
+	uint32_t sizes[7]; // cpu, ppu, apu, cart state, PRG-RAM, CHR-RAM, console bits
+} state_header_t;
+
+// What the console keeps outside the chips (the controllers, the bus latch, the cartridge's lines).
+typedef struct state_console_s
+{
+	uint8_t ram[2048];
+	uint8_t pad[2];
+	uint8_t pad_shift[2];
+	uint8_t open_bus;
+	bool pad_strobe;
+	bool cart_irq;
+	nes_mirror_t mirror;
+} state_console_t;
+
+static void
+state_sizes(const nes_t *nes, uint32_t sizes[7])
+{
+	sizes[0] = (uint32_t)sizeof nes->cpu;
+	sizes[1] = (uint32_t)sizeof nes->ppu;
+	sizes[2] = (uint32_t)sizeof nes->apu;
+	sizes[3] = (uint32_t)nes->cart.ops->state_size;
+	sizes[4] = (uint32_t)nes->cart.header.prg_ram_size;
+	sizes[5] = (uint32_t)nes->cart.header.chr_ram_size;
+	sizes[6] = (uint32_t)sizeof(state_console_t);
+}
+
+// The pieces in blob order: pointer and size of each.
+static size_t
+state_pieces(const nes_t *nes, const void *piece[7], size_t size[7], state_console_t *console)
+{
+	memcpy(console->ram, nes->ram, sizeof console->ram);
+	memcpy(console->pad, nes->pad, sizeof console->pad);
+	memcpy(console->pad_shift, nes->pad_shift, sizeof console->pad_shift);
+	console->open_bus = nes->open_bus;
+	console->pad_strobe = nes->pad_strobe;
+	console->cart_irq = nes->cart.irq;
+	console->mirror = nes->cart.mirror;
+	uint32_t sizes[7];
+	state_sizes(nes, sizes);
+	piece[0] = &nes->cpu;
+	piece[1] = &nes->ppu;
+	piece[2] = &nes->apu;
+	piece[3] = nes->cart.state;
+	piece[4] = nes->cart.prg_ram;
+	piece[5] = nes->cart.chr_ram;
+	piece[6] = console;
+	size_t total = 0;
+	for (size_t i = 0; i < 7; i++)
+	{
+		size[i] = sizes[i];
+		total += sizes[i];
+	}
+	return total;
+}
+
+nes_err_t
+nes_save_state(const nes_t *nes, uint8_t **out, size_t *len)
+{
+	state_console_t console;
+	memset(&console, 0, sizeof console);
+	const void *piece[7];
+	size_t size[7];
+	const size_t total = state_pieces(nes, piece, size, &console);
+	uint8_t *blob = (uint8_t *)malloc(sizeof(state_header_t) + total);
+	if (blob == NULL)
+	{
+		return NES_ERR_NOMEM;
+	}
+	state_header_t head;
+	memset(&head, 0, sizeof head);
+	head.magic = STATE_MAGIC;
+	head.version = STATE_VERSION;
+	head.fingerprint = nes->fingerprint;
+	state_sizes(nes, head.sizes);
+	memcpy(blob, &head, sizeof head);
+	size_t at = sizeof head;
+	for (size_t i = 0; i < 7; i++)
+	{
+		if (size[i] != 0)
+		{
+			memcpy(blob + at, piece[i], size[i]);
+		}
+		at += size[i];
+	}
+	*out = blob;
+	*len = at;
+	return NES_OK;
+}
+
+nes_err_t
+nes_load_state(nes_t *nes, const uint8_t *data, size_t len)
+{
+	state_header_t head;
+	if (len < sizeof head)
+	{
+		return NES_ERR_STATE;
+	}
+	memcpy(&head, data, sizeof head);
+	uint32_t want[7];
+	state_sizes(nes, want);
+	if (head.magic != STATE_MAGIC || head.version != STATE_VERSION || head.fingerprint != nes->fingerprint ||
+		memcmp(head.sizes, want, sizeof want) != 0)
+	{
+		return NES_ERR_STATE;
+	}
+	size_t total = sizeof head;
+	for (size_t i = 0; i < 7; i++)
+	{
+		total += want[i];
+	}
+	if (total != len)
+	{
+		return NES_ERR_STATE;
+	}
+
+	// The chips hold pointers into this machine; keep the live ones.
+	const nes_bus_t bus = nes->cpu.bus;
+	nes_cart_t *cart = nes->ppu.cart;
+	uint8_t (*apu_read)(void *, uint16_t) = nes->apu.read;
+	void *apu_ctx = nes->apu.read_ctx;
+
+	state_console_t console;
+	const uint8_t *at = data + sizeof head;
+	memcpy(&nes->cpu, at, want[0]);
+	at += want[0];
+	memcpy(&nes->ppu, at, want[1]);
+	at += want[1];
+	memcpy(&nes->apu, at, want[2]);
+	at += want[2];
+	if (want[3] != 0)
+	{
+		memcpy(nes->cart.state, at, want[3]);
+	}
+	at += want[3];
+	if (want[4] != 0)
+	{
+		memcpy(nes->cart.prg_ram, at, want[4]);
+	}
+	at += want[4];
+	if (want[5] != 0)
+	{
+		memcpy(nes->cart.chr_ram, at, want[5]);
+	}
+	at += want[5];
+	memcpy(&console, at, sizeof console);
+
+	nes->cpu.bus = bus;
+	nes->ppu.cart = cart;
+	nes->apu.read = apu_read;
+	nes->apu.read_ctx = apu_ctx;
+	nes->apu.tail = nes->apu.head; // old audio would play after the jump
+	memcpy(nes->ram, console.ram, sizeof nes->ram);
+	memcpy(nes->pad_shift, console.pad_shift, sizeof nes->pad_shift);
+	nes->open_bus = console.open_bus;
+	nes->pad_strobe = console.pad_strobe;
+	nes->cart.irq = console.cart_irq;
+	nes->cart.mirror = console.mirror;
+	return NES_OK;
 }
 
 nes_err_t

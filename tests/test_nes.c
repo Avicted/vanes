@@ -1346,8 +1346,211 @@ mmc1_load(nes_t *nes, uint16_t addr, uint8_t value)
 {
 	for (unsigned i = 0; i < 5; i++)
 	{
+		nes->cpu.cycles += 3; // a store takes at least 3 cycles; the chip ignores a write right after another
 		nes_write(nes, addr, (uint8_t)((value >> i) & 1u));
 	}
+}
+
+static void
+test_mmc1_ignores_back_to_back_writes(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){8, 4, 0x10, 0x00});
+	nes->cpu.cycles = 100;
+	nes_write(nes, 0xE000, 1); // the two writes of one read-modify-write instruction
+	nes->cpu.cycles++;
+	nes_write(nes, 0xE000, 1);
+	VA_TEST_INT_EQ(t, nes->cart.ops->state_size > 0, 1);
+	for (unsigned i = 0; i < 3; i++) // three more bits: the register would only load if the second one had counted
+	{
+		nes->cpu.cycles += 3;
+		nes_write(nes, 0xE000, 0);
+	}
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 1); // still bank 0: only four bits arrived
+	nes->cpu.cycles += 3;
+	nes_write(nes, 0xE000, 0);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 2); // five bits: 0b00001 = bank 1
+	nes_destroy(nes);
+}
+
+static void
+test_mmc1_ram_disable_bit(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){8, 4, 0x12, 0x00});
+	nes_write(nes, 0x6000, 0x42);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x6000), 0x42);
+	mmc1_load(nes, 0xE000, 0x10); // PRG-RAM disabled
+	nes_write(nes, 0x6000, 0x99);
+	mmc1_load(nes, 0xE000, 0x00);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x6000), 0x42);
+	nes_destroy(nes);
+}
+
+static void
+test_color_dreams_bnrom_camerica_nina_180(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){4, 4, 0xB0, 0x00}); // 11
+	nes_write(nes, 0x8000, 0x21);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 3);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x82);
+	nes_destroy(nes);
+
+	nes = marked_console((rom_spec_t){4, 0, 0x20, 0x20}); // 34, BNROM
+	nes_write(nes, 0x8000, 1);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 3);
+	nes_destroy(nes);
+
+	nes = marked_console((rom_spec_t){8, 0, 0x70, 0x40}); // 71
+	nes_write(nes, 0xC000, 3);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 4);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 8);
+	nes_write(nes, 0x9000, 0x10);
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_SINGLE_HI);
+	nes_destroy(nes);
+
+	nes = marked_console((rom_spec_t){4, 4, 0xF0, 0x40}); // 79
+	nes_write(nes, 0x4100, 0x0A);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 3);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x82);
+	nes_destroy(nes);
+
+	nes = marked_console((rom_spec_t){8, 0, 0x40, 0xB0}); // 180
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 1);
+	nes_write(nes, 0x8000, 3);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 4);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 1);
+	nes_destroy(nes);
+}
+
+static void
+test_mmc2_latches_switch_chr_after_the_fetch(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){4, 4, 0x90, 0x00}); // 9
+	nes_write(nes, 0xA000, 2);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 2);			  // 8 KiB bank 2 = the first half of 16 KiB bank 1
+	nes_write(nes, 0xB000, 2);								  // left, latch $FD
+	nes_write(nes, 0xC000, 4);								  // left, latch $FE
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x82); // powers on with $FE
+	(void)nes_ppu_read(&nes->ppu, 0x0FD8);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x81);
+	(void)nes_ppu_read(&nes->ppu, 0x0FE8);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x82);
+	nes_destroy(nes);
+}
+
+static void
+test_cycle_irq_boards(va_test_t *t)
+{
+	// NTDEC (mapper 40): 4096 cycles after $A000, acknowledged by $8000.
+	nes_t *nes = marked_console((rom_spec_t){4, 1, 0x80, 0x20});
+	nes_write(nes, 0xA000, 0);
+	for (unsigned i = 0; i < 4095; i++)
+	{
+		nes->cart.ops->cpu_tick(&nes->cart);
+	}
+	VA_TEST_INT_EQ(t, nes->cart.irq, 0);
+	nes->cart.ops->cpu_tick(&nes->cart);
+	VA_TEST_INT_EQ(t, nes->cart.irq, 1);
+	nes_write(nes, 0x8000, 0);
+	VA_TEST_INT_EQ(t, nes->cart.irq, 0);
+	nes_destroy(nes);
+
+	// FME-7 (mapper 69): the counter wraps below zero.
+	nes = marked_console((rom_spec_t){4, 4, 0x50, 0x40});
+	nes_write(nes, 0x8000, 14);
+	nes_write(nes, 0xA000, 2); // low byte
+	nes_write(nes, 0x8000, 15);
+	nes_write(nes, 0xA000, 0);
+	nes_write(nes, 0x8000, 13);
+	nes_write(nes, 0xA000, 0x81); // count and interrupt
+	nes->cart.ops->cpu_tick(&nes->cart);
+	nes->cart.ops->cpu_tick(&nes->cart);
+	VA_TEST_INT_EQ(t, nes->cart.irq, 0);
+	nes->cart.ops->cpu_tick(&nes->cart); // 2 -> 1 -> 0 -> wraps on the third tick
+	VA_TEST_INT_EQ(t, nes->cart.irq, 1);
+	nes_destroy(nes);
+}
+
+static void
+drain_audio(nes_t *nes)
+{
+	int16_t scratch[512];
+	while (nes_apu_drain(&nes->apu, scratch, 512) != 0)
+	{
+	}
+}
+
+static void
+test_save_state_replays_identically(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){8, 4, 0x10, 0x00}); // MMC1: a board with registers to restore
+	nes_write(nes, 0x6000, 0x5A);
+	for (int i = 0; i < 5; i++)
+	{
+		nes_run_frame(nes);
+	}
+	drain_audio(nes); // loading drops queued audio, so compare with nothing queued
+	uint8_t *a = NULL;
+	size_t alen = 0;
+	VA_TEST_INT_EQ(t, nes_save_state(nes, &a, &alen), NES_OK);
+	for (int i = 0; i < 5; i++)
+	{
+		nes_run_frame(nes);
+	}
+	nes_write(nes, 0x6000, 0x11);
+	drain_audio(nes);
+	uint8_t *b = NULL;
+	size_t blen = 0;
+	VA_TEST_INT_EQ(t, nes_save_state(nes, &b, &blen), NES_OK);
+
+	VA_TEST_INT_EQ(t, nes_load_state(nes, a, alen), NES_OK);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x6000), 0x5A); // PRG-RAM went back too
+	for (int i = 0; i < 5; i++)
+	{
+		nes_run_frame(nes);
+	}
+	nes_write(nes, 0x6000, 0x11);
+	drain_audio(nes);
+	uint8_t *c = NULL;
+	size_t clen = 0;
+	VA_TEST_INT_EQ(t, nes_save_state(nes, &c, &clen), NES_OK);
+	VA_TEST_INT_EQ(t, blen == clen && memcmp(b, c, blen) == 0, 1);
+
+	// Damaged, truncated and foreign blobs are refused and leave the machine alone.
+	VA_TEST_INT_EQ(t, nes_load_state(nes, a, alen - 1), NES_ERR_STATE);
+	a[0] ^= 1;
+	VA_TEST_INT_EQ(t, nes_load_state(nes, a, alen), NES_ERR_STATE);
+	a[0] ^= 1;
+	nes_t *other = marked_console((rom_spec_t){4, 4, 0x10, 0x00});
+	VA_TEST_INT_EQ(t, nes_load_state(other, a, alen), NES_ERR_STATE);
+	nes_destroy(other);
+	free(a);
+	free(b);
+	free(c);
+	nes_destroy(nes);
+}
+
+static void
+test_fme7_and_namco108_banking(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){4, 4, 0x50, 0x40}); // 69
+	nes_write(nes, 0x8000, 9);
+	nes_write(nes, 0xA000, 2); // $8000: 8 KiB bank 2
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 2);
+	nes_write(nes, 0x8000, 1);
+	nes_write(nes, 0xA000, 8); // CHR slot 1 ($0400) = 1 KiB bank 8
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0400), 0x81);
+	nes_write(nes, 0x8000, 12);
+	nes_write(nes, 0xA000, 2);
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_SINGLE_LO);
+	nes_destroy(nes);
+
+	nes = marked_console((rom_spec_t){4, 4, 0xE0, 0xC0}); // 206
+	nes_write(nes, 0x8000, 6);
+	nes_write(nes, 0x8001, 2);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 2);
+	nes_write(nes, 0xA000, 1); // no mirroring control
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_HORIZONTAL);
+	nes_destroy(nes);
 }
 
 static void
@@ -1376,7 +1579,9 @@ test_mmc1_serial_registers(va_test_t *t)
 	mmc1_load(nes, 0xA000, 0);
 	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x80);
 	// A write with bit 7 set restarts the shift register and fixes the last bank at $C000.
+	nes->cpu.cycles += 3;
 	nes_write(nes, 0xE000, 1);
+	nes->cpu.cycles += 3;
 	nes_write(nes, 0xE000, 0x80);
 	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 8);
 	nes_destroy(nes);
@@ -1579,6 +1784,13 @@ main(void)
 		VA_TEST_CASE(test_axrom_selects_32k_and_a_nametable),
 		VA_TEST_CASE(test_gxrom_selects_prg_and_chr),
 		VA_TEST_CASE(test_mmc1_serial_registers),
+		VA_TEST_CASE(test_mmc1_ignores_back_to_back_writes),
+		VA_TEST_CASE(test_mmc1_ram_disable_bit),
+		VA_TEST_CASE(test_color_dreams_bnrom_camerica_nina_180),
+		VA_TEST_CASE(test_mmc2_latches_switch_chr_after_the_fetch),
+		VA_TEST_CASE(test_cycle_irq_boards),
+		VA_TEST_CASE(test_fme7_and_namco108_banking),
+		VA_TEST_CASE(test_save_state_replays_identically),
 		VA_TEST_CASE(test_mmc3_prg_banking),
 		VA_TEST_CASE(test_mmc3_chr_banking_and_inversion),
 		VA_TEST_CASE(test_mmc3_irq_counts_a12_edges),

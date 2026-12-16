@@ -73,6 +73,14 @@ nes_load_save(nes_t *nes, const char *path);
 nes_err_t
 nes_write_save(const nes_t *nes, const char *path);
 
+// Save states: the whole machine (CPU, PPU, APU, RAM, cartridge registers and RAM) as a blob that only loads
+// back into the same game built from the same sources (NES_ERR_STATE otherwise). Loading drops queued audio.
+nes_err_t
+nes_save_state(const nes_t *nes, uint8_t **out, size_t *len);
+
+nes_err_t
+nes_load_state(nes_t *nes, const uint8_t *data, size_t len);
+
 // Reads a whole file into the vector (which the caller destroys with VA_VEC_DESTROY).
 typedef VA_VEC_T(uint8_t) nes_bytes_t;
 
@@ -82,5 +90,13 @@ nes_read_file(const char *path, nes_bytes_t *out);
 // "<rom>.sav" into `out` (false if it does not fit).
 bool
 nes_save_path(const char *rom_path, char *out, size_t cap);
+
+// "<rom>.state"
+bool
+nes_state_path(const char *rom_path, char *out, size_t cap);
+
+// Whole-file helpers for the state blob (nes_save_state's buffer is malloc'd; the caller frees it).
+nes_err_t
+nes_write_file(const char *path, const uint8_t *data, size_t len);
 
 #endif
