@@ -31,7 +31,8 @@ make window     # build/gcc/vanes, the raylib frontend
 ```
 
 `build/gcc/vanes ROM.nes` opens a window. Keys: arrows, `Z` = B, `X` = A, `Enter` = Start, right `Shift` =
-Select, `R` = reset, `Esc` = quit.
+Select, `R` = reset, `P` = pause, `F11` or `Alt+Enter` = fullscreen, `F12` = screenshot (`vanes-N.png`),
+`Esc` = quit. The first gamepad works too (d-pad or left stick, south = A, west = B).
 
 `vanes-headless ROM.nes` prints what the cartridge is. `--steps N` runs N instructions.
 `--frames N` runs N frames, prints a `va_hash` fingerprint of the last picture, and `--ppm out.ppm` also
