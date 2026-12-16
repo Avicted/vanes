@@ -49,7 +49,7 @@ load_at(nes_cpu_t *c, uint16_t addr, const uint8_t *prog, size_t n)
 	flat.mem[0xFFFF] = 0x03; // IRQ / BRK -> $0300
 	flat.mem[0xFFFA] = 0x00;
 	flat.mem[0xFFFB] = 0x04; // NMI -> $0400
-	const nes_bus_t bus = {flat_read, flat_write, &flat};
+	const nes_bus_t bus = {flat_read, flat_write, &flat, NULL};
 	nes_cpu_power_on(c, bus);
 }
 
@@ -923,13 +923,12 @@ test_oam_dma_copies_a_page_and_stalls(va_test_t *t)
 	{
 		nes->ram[0x200 + i] = (uint8_t)(i ^ 0x5Au);
 	}
-	nes_write(nes, 0x4014, 0x02);
+	const uint64_t before = nes->cpu.cycles;
+	nes_write(nes, 0x4014, 0x02); // the DMA runs inside the write, halting the CPU
 	VA_TEST_INT_EQ(t, nes->ppu.oam[0], 0x5A);
 	VA_TEST_INT_EQ(t, nes->ppu.oam[255], 0xFF ^ 0x5A);
-	VA_TEST_TRUE(t, nes->dma_stall == 513 || nes->dma_stall == 514);
-	const unsigned stall = nes->dma_stall;
-	VA_TEST_INT_EQ(t, nes_step(nes), 2 + (int)stall); // the NOP and the DMA time
-	VA_TEST_INT_EQ(t, nes->dma_stall, 0);
+	const uint64_t stall = nes->cpu.cycles - before;
+	VA_TEST_TRUE(t, stall == 513 || stall == 514);
 	nes_destroy(nes);
 }
 

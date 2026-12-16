@@ -6,6 +6,68 @@
 #define NES_ARENA_RESERVE ((size_t)256 << 20)
 #define NES_ARENA_STEP	  ((size_t)1 << 20)
 
+// One CPU cycle of the rest of the machine: the APU once, the PPU three dots.
+static void
+clock_cycle(nes_t *nes)
+{
+	nes_apu_tick(&nes->apu);
+	nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
+	for (int i = 0; i < 3; i++)
+	{
+		nes_ppu_tick(&nes->ppu);
+		nes->cpu.irq = (nes->cpu.irq & ~NES_IRQ_MAPPER) | (nes->cart.irq ? NES_IRQ_MAPPER : 0u);
+		if (nes->ppu.nmi)
+		{
+			nes->ppu.nmi = false;
+			nes->cpu.nmi = true;
+		}
+	}
+}
+
+// The CPU's per-cycle hook. A DMC sample fetch (started by the APU tick) stalls the CPU, so the
+// cycles it steals run here, on the machine, and count as CPU cycles.
+static void
+bus_tick(void *ctx)
+{
+	nes_t *nes = (nes_t *)ctx;
+	clock_cycle(nes);
+	while (nes->apu.dmc_stall != 0)
+	{
+		nes->apu.dmc_stall--;
+		nes->cpu.cycles++;
+		clock_cycle(nes);
+	}
+}
+
+// A cycle the CPU spends halted (DMA): time passes, the CPU does not run.
+static void
+stolen_cycle(nes_t *nes)
+{
+	nes->cpu.cycles++;
+	bus_tick(nes);
+}
+
+// $4014: copies a page into OAM. A halt cycle (and one more to line up with a read cycle when the
+// write landed on an odd cycle), then 256 read/write pairs.
+static void
+oam_dma(nes_t *nes, uint8_t value)
+{
+	const uint16_t page = (uint16_t)(value << 8);
+	stolen_cycle(nes);
+	if ((nes->cpu.cycles & 1u) != 0) // the next cycle must be a read cycle (even)
+	{
+		stolen_cycle(nes);
+	}
+	for (unsigned i = 0; i < 256; i++)
+	{
+		stolen_cycle(nes);
+		const uint8_t byte = nes_read(nes, (uint16_t)(page + i));
+		stolen_cycle(nes);
+		nes->ppu.oam[(uint8_t)(nes->ppu.oam_addr + i)] = byte;
+	}
+	nes->open_bus = value;
+}
+
 uint8_t
 nes_read(nes_t *nes, uint16_t addr)
 {
@@ -62,13 +124,7 @@ nes_write(nes_t *nes, uint16_t addr, uint8_t value)
 	}
 	else if (addr == 0x4014u)
 	{
-		const uint16_t page = (uint16_t)(value << 8);
-		for (unsigned i = 0; i < 256; i++)
-		{
-			nes->ppu.oam[(uint8_t)(nes->ppu.oam_addr + i)] = nes_read(nes, (uint16_t)(page + i));
-		}
-		nes->open_bus = value;
-		nes->dma_stall = 513u + (unsigned)(nes->cpu.cycles & 1u);
+		oam_dma(nes, value);
 	}
 	else if (addr == 0x4016u)
 	{
@@ -121,7 +177,7 @@ nes_create(nes_t **out, const uint8_t *rom, size_t len)
 	nes_ppu_init(&nes->ppu, &nes->cart);
 	nes_apu_init(&nes->apu, NES_SAMPLE_RATE, bus_read, nes);
 
-	const nes_bus_t bus = {bus_read, bus_write, nes};
+	const nes_bus_t bus = {bus_read, bus_write, nes, bus_tick};
 	nes_cpu_power_on(&nes->cpu, bus);
 	*out = nes;
 	return NES_OK;
@@ -148,39 +204,9 @@ nes_reset(nes_t *nes)
 int
 nes_step(nes_t *nes)
 {
-	int cycles = nes_cpu_step(&nes->cpu);
-	if (nes->dma_stall != 0)
-	{
-		cycles += (int)nes->dma_stall;
-		nes->cpu.cycles += nes->dma_stall;
-		nes->dma_stall = 0;
-	}
-	// The APU runs a cycle at a time; a DMC fetch steals CPU cycles that the APU and PPU then also see.
-	for (int left = cycles; left > 0; left--)
-	{
-		nes_apu_tick(&nes->apu);
-		if (nes->apu.dmc_stall != 0)
-		{
-			left += (int)nes->apu.dmc_stall;
-			cycles += (int)nes->apu.dmc_stall;
-			nes->cpu.cycles += nes->apu.dmc_stall;
-			nes->apu.dmc_stall = 0;
-		}
-	}
-	nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
-	for (int i = 0; i < cycles * 3; i++)
-	{
-		nes_ppu_tick(&nes->ppu);
-		// The cartridge may raise its IRQ in the middle of this batch of dots; the CPU samples it
-		// before the next instruction, so one copy per dot is enough and cheap.
-		nes->cpu.irq = (nes->cpu.irq & ~NES_IRQ_MAPPER) | (nes->cart.irq ? NES_IRQ_MAPPER : 0u);
-		if (nes->ppu.nmi)
-		{
-			nes->ppu.nmi = false;
-			nes->cpu.nmi = true;
-		}
-	}
-	return cycles;
+	const uint64_t before = nes->cpu.cycles;
+	(void)nes_cpu_step(&nes->cpu);
+	return (int)(nes->cpu.cycles - before);
 }
 
 void

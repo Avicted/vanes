@@ -34,7 +34,6 @@ typedef struct nes_s
 	uint8_t pad[2];		  // the buttons held right now (the frontend writes this)
 	uint8_t pad_shift[2]; // what the program reads out of $4016 / $4017
 	bool pad_strobe;
-	unsigned dma_stall; // CPU cycles an OAM DMA still has to take
 	uint8_t open_bus;
 	uint64_t fingerprint; // of the PRG and CHR data
 } nes_t;
@@ -49,9 +48,9 @@ nes_destroy(nes_t *nes);
 void
 nes_reset(nes_t *nes);
 
-// One CPU instruction (plus an OAM DMA it started), then the APU (1 tick) and PPU (3 dots) catch up
-// for every CPU cycle it took, including cycles a DMC sample fetch stole.
-// Returns the CPU cycles taken.
+// One CPU instruction. The CPU ticks the machine on every bus access (the APU 1 cycle and the PPU 3
+// dots), and OAM DMA and DMC sample fetches steal cycles where they happen, so a register access
+// lands on the right PPU dot. Returns the CPU cycles taken, stolen ones included.
 int
 nes_step(nes_t *nes);
 
