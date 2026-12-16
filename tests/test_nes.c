@@ -16,6 +16,7 @@ typedef struct flat_s
 	uint8_t mem[65536];
 	uint16_t watch;
 	unsigned writes_to_watch;
+	unsigned reads_of_watch;
 } flat_t;
 
 static flat_t flat;
@@ -23,7 +24,12 @@ static flat_t flat;
 static uint8_t
 flat_read(void *ctx, uint16_t addr)
 {
-	return ((flat_t *)ctx)->mem[addr];
+	flat_t *f = (flat_t *)ctx;
+	if (addr == f->watch)
+	{
+		f->reads_of_watch++;
+	}
+	return f->mem[addr];
 }
 
 static void
@@ -407,6 +413,88 @@ test_read_modify_write(va_test_t *t)
 	VA_TEST_INT_EQ(t, flat.mem[0x10], 0x00);
 	VA_TEST_TRUE(t, has(&c, NES_FLAG_Z));
 	VA_TEST_INT_EQ(t, flat.writes_to_watch, 2); // the old value is written back first, like the hardware does
+}
+
+static void
+test_dummy_reads(va_test_t *t)
+{
+	nes_cpu_t c;
+	// LDA abs,X reads the wrong page first only when the index carries.
+	LOAD(&c, 0xA2, 0x01, 0xBD, 0xFF, 0x04, 0xBD, 0x10, 0x04);
+	flat.watch = 0x0400;
+	run(&c, 2);
+	VA_TEST_INT_EQ(t, flat.reads_of_watch, 1); // $04FF + 1 = $0500, dummy read of $0400
+	run(&c, 1);
+	VA_TEST_INT_EQ(t, flat.reads_of_watch, 1); // $0410 + 1: no carry, no dummy read
+
+	// STA abs,X always reads before writing.
+	LOAD(&c, 0xA2, 0x01, 0x9D, 0x00, 0x03);
+	flat.watch = 0x0301;
+	run(&c, 2);
+	VA_TEST_INT_EQ(t, flat.reads_of_watch, 1);
+	VA_TEST_INT_EQ(t, flat.writes_to_watch, 1);
+
+	// A taken branch reads the next opcode; one that crosses a page reads from the wrong page too.
+	LOAD(&c, 0x90, 0x00); // BCC +0, C is clear
+	flat.watch = 0x0202;
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 3);
+	VA_TEST_INT_EQ(t, flat.reads_of_watch, 1);
+	const uint8_t crossing[] = {0x90, 0x10};
+	load_at(&c, 0x02FC, crossing, sizeof crossing);
+	flat.watch = 0x02FE;
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 4);
+	VA_TEST_INT_EQ(t, flat.reads_of_watch, 1); // the next opcode ($02FE), thrown away
+	load_at(&c, 0x02FC, crossing, sizeof crossing);
+	flat.watch = 0x020E;
+	(void)nes_cpu_step(&c);
+	VA_TEST_INT_EQ(t, flat.reads_of_watch, 1); // the target's low byte with the old high byte
+}
+
+// A bus whose tick asserts the IRQ line on a chosen CPU cycle.
+static nes_cpu_t *tick_cpu;
+static uint64_t tick_raise_at;
+
+static void
+raise_tick(void *ctx, bool second_half)
+{
+	(void)ctx;
+	if (!second_half && tick_cpu->cycles == tick_raise_at)
+	{
+		tick_cpu->irq = 1;
+	}
+}
+
+static void
+test_interrupt_polling(va_test_t *t)
+{
+	nes_cpu_t c;
+	// CLI: one more instruction runs before the pending IRQ is taken.
+	LOAD(&c, 0x58, 0xEA, 0xEA);
+	c.irq = 1;
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 2); // CLI
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 2); // NOP still runs
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 7); // then the IRQ
+	VA_TEST_INT_EQ(t, c.pc, 0x0300);
+
+	// SEI is just as late: an IRQ that rises while it runs is still taken after it.
+	const nes_bus_t bus = {flat_read, flat_write, &flat, raise_tick};
+	LOAD(&c, 0x78, 0xEA);
+	c.p = 0x20;
+	c.bus = bus;
+	tick_cpu = &c;
+	tick_raise_at = c.cycles + 1;
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 2);
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 7);
+
+	// A line that rises in the last cycle of an instruction waits for the next one.
+	LOAD(&c, 0xEA, 0xEA, 0xEA);
+	c.p = 0x20;
+	c.bus = bus;
+	tick_cpu = &c;
+	tick_raise_at = c.cycles + 2; // the second cycle of the first NOP
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 2);
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 2); // the next NOP runs first
+	VA_TEST_INT_EQ(t, nes_cpu_step(&c), 7);
 }
 
 static void
@@ -1418,6 +1506,8 @@ main(void)
 		VA_TEST_CASE(test_brk_and_rti),
 		VA_TEST_CASE(test_irq_and_nmi),
 		VA_TEST_CASE(test_read_modify_write),
+		VA_TEST_CASE(test_dummy_reads),
+		VA_TEST_CASE(test_interrupt_polling),
 		VA_TEST_CASE(test_undocumented_opcodes),
 		VA_TEST_CASE(test_undocumented_immediates),
 		VA_TEST_CASE(test_undocumented_nops_consume_operands),

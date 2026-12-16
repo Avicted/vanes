@@ -65,6 +65,8 @@ static void
 oam_dma(nes_t *nes, uint8_t value)
 {
 	const uint16_t page = (uint16_t)(value << 8);
+	const bool nmi_before = nes->cpu.nmi;
+	const uint32_t irq_before = nes->cpu.irq;
 	stolen_cycle(nes);
 	if ((nes->cpu.cycles & 1u) != 0) // the next cycle must be a read cycle (even)
 	{
@@ -77,6 +79,11 @@ oam_dma(nes_t *nes, uint8_t value)
 		stolen_cycle(nes);
 		nes->ppu.oam[(uint8_t)(nes->ppu.oam_addr + i)] = byte;
 	}
+	// The CPU does not poll while halted: what rose meanwhile is not seen until the instruction after
+	// the one the DMA interrupted has run.
+	nes->cpu.late_nmi = nes->cpu.late_nmi || (nes->cpu.nmi && !nmi_before);
+	nes->cpu.late_irq |= nes->cpu.irq & ~irq_before;
+	nes->cpu.late_keep = true;
 	nes->open_bus = value;
 }
 

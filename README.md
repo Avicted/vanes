@@ -5,16 +5,19 @@ An NES emulator in C11, built as a showcase for the single-header libraries in
 `third_party/va/` (see `third_party/va/VERSION` for the commit); `make vendor` refreshes them from
 `../va_c_libs`.
 
-Status: milestones 1 to 4 of 5 are done; the last one (cycle-exact CPU/PPU timing and frontend polish) is
-planned in `docs/ROADMAP.md`. The cartridge loader (iNES and NES 2.0), NROM, a cycle-counted 6502 with the
+Status: milestones 1 to 4 of 5 are done; the last one (accuracy and frontend polish) is under way, see
+`docs/ROADMAP.md`. The cartridge loader (iNES and NES 2.0), NROM, a cycle-counted 6502 with the
 stable undocumented opcodes (`make nestest` passes), the PPU (backgrounds, sprites, scrolling, sprite-0
 hit, OAM DMA), the controllers, the APU (pulse, triangle, noise, DMC, frame counter and IRQs, mixed and
 filtered to 48 kHz) and a raylib window with sound work. Mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3 with its scanline IRQ),
 7 (AxROM) and 66 (GxROM) are implemented, and battery-backed PRG-RAM is saved to `<rom>.sav` on exit.
 
-The PPU runs a dot at a time but the CPU is stepped a whole instruction at a time, with the PPU catching
-up afterwards (3 dots per CPU cycle). That is enough for games; the cycle-exact `$2002`/NMI races that
-`vbl_clear_time` and `ppu_vbl_nmi` test are not emulated yet.
+The CPU ticks the PPU and APU on every bus access (two PPU dots before the access, one after), so register
+reads and writes land on the right dot. It does the dummy reads of indexed, implied and branch cycles, polls
+interrupts a cycle before an instruction ends (CLI/SEI/PLP latency, NMI hijacking BRK and IRQ, branch and
+OAM DMA quirks), and passes `cpu_interrupts_v2`, `cpu_dummy_reads`, the branch timing ROMs, `instr_timing`
+and `ppu_read_buffer`. The `$2002`/NMI race details that `ppu_vbl_nmi` 02, 06, 07, 08 and 10 test are not
+emulated yet.
 
 ## Build
 

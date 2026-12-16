@@ -42,28 +42,24 @@ counts five milestones, so 3 to 5 are below. The test ROMs live in `/home/avic/p
 - Done when: the instr, cpu, ppu and apu test sets in `probe/nes-test-roms` pass.
 
 ## What's next
-Milestone 5 is the only one left. Suggested order, each step keeping `make test asan analyze format-check nestest` green:
+Milestone 5 is the only one left. Each step keeps `make test asan analyze format-check nestest` green.
 
-1. **Cycle-interleaved bus.** Give `nes_cpu_t` a `tick` callback (or have `nes_read`/`nes_write` advance the
-   machine) so the PPU runs 3 dots and the APU 1 cycle on every CPU bus access, and the DMC and OAM DMA
-   steal cycles at the point they happen. Drop the catch-up loop in `nes_step`. Re-check `make nestest`
-   and the cycle counts first; every later step depends on them.
-2. **CPU details.** Dummy reads and writes (`cpu_dummy_reads`, `cpu_dummy_writes`, which also fixes the
-   `ppu_read_buffer` failure `STA $2000,Y must issue a dummy read to $2007`), branch timing, and exact
-   IRQ/NMI polling (`cpu_interrupts_v2`, `branch_timing_tests`).
-3. **PPU races.** `$2002` read at the vblank dot, NMI suppression and timing (`ppu_vbl_nmi` 02, 05 to 08, 10;
-   `vbl_nmi_timing`, `nmi_sync`), odd-frame skip timing, `$2007` during rendering, OAM reads while rendering,
-   open bus decay, colour emphasis bits.
-4. **Mapper leftovers.** `mmc3_test_2/4-scanline_timing` should pass once step 1 lands. Also MMC1
-   back-to-back write filtering, PRG-RAM enable/protect bits, and the rev A MMC3 behaviour behind an option.
+Done: the cycle-interleaved bus (the PPU runs 2 dots before the CPU's bus access and 1 after; `DOTS_BEFORE_ACCESS`
+in `src/nes.c` is the value blargg's ROMs agree on), CPU dummy reads, and interrupt polling. `cpu_interrupts_v2`
+(all five), `cpu_dummy_reads`, `cpu_dummy_writes_*`, `branch_timing_tests`, `instr_timing`, `ppu_read_buffer`,
+`ppu_vbl_nmi` 03 and 05, and `mmc3_test_2/4-scanline_timing` pass.
+
+3. **PPU races.** Still failing: `ppu_vbl_nmi` 02 (`$2002` read at the vblank dot), 06 (suppression), 07 and 08 (NMI
+   on/off timing) and 10 (odd-frame skip timing). Also `$2007` during rendering, OAM reads while rendering, open
+   bus decay, colour emphasis bits.
+4. **Mapper leftovers.** MMC1 back-to-back write filtering, PRG-RAM enable/protect bits, the rev A MMC3 behaviour
+   behind an option (`mmc3_test_2/6-MMC3_alt`).
 5. **APU accuracy.** The real DMC DMA cost (3 to 4 cycles depending on alignment, plus the dummy reads:
    `dmc_dma_during_read4`, `sprdma_and_dmc_dma`), the exact `$4017` write delay, and the on-screen-only
    `blargg_apu_2005` and `dmc_tests` ROMs (a `--ppm` fingerprint would let those run unattended).
 6. **Frontend.** Fullscreen, gamepad, pause, screenshot, window title, save states.
-7. **Optional.** PAL timing, a CI target running every ROM with a `$6000` verdict, a licence for vanes.
-
-Known failing right now: `ppu_vbl_nmi` 02 and 04 to 08 and 10, `ppu_read_buffer`, `mmc3_test_2` 4 and 6,
-`apu_reset` (needs a reset button in headless), the interrupt and timing sets listed in milestone 5.
+7. **Optional.** PAL timing, a CI target running every ROM with a `$6000` verdict, a licence for vanes. The
+   unstable opcodes (ATX, SYA and friends) are no-ops, which is why `instr_test-v5` 03 and 07 fail.
 
 ## Order and notes
 - 3 and 4 are independent, so either can go first. 4 first gets more games running; 3 first makes them

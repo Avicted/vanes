@@ -45,7 +45,7 @@ typedef struct nes_cpu_s
 	// that cycle waits for the next instruction. `late_*` are the lines that rose in the cycles after the poll.
 	bool late_nmi;
 	uint32_t late_irq;
-	bool late_accum; // keep OR-ing `late_*` across cycles (a taken branch that crosses a page polls early)
+	bool late_keep; // the next cycle adds to `late_*` instead of replacing them (taken branches)
 	// CLI, SEI and PLP change I too late for the poll: the instruction after them still sees the old value.
 	bool i_valid;
 	bool i_prev;
