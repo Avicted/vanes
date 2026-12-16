@@ -59,6 +59,17 @@ stolen_cycle(nes_t *nes)
 	bus_tick(nes, true);
 }
 
+// A PPU access right after vblank began can cancel the NMI that has not been taken yet.
+static void
+take_back_nmi(nes_t *nes)
+{
+	if (nes->ppu.nmi_cancel)
+	{
+		nes->ppu.nmi_cancel = false;
+		nes->cpu.nmi = false;
+	}
+}
+
 // $4014: copies a page into OAM. A halt cycle (and one more to line up with a read cycle when the
 // write landed on an odd cycle), then 256 read/write pairs.
 static void
@@ -97,6 +108,7 @@ nes_read(nes_t *nes, uint16_t addr)
 	else if (addr < 0x4000u)
 	{
 		nes->open_bus = nes_ppu_reg_read(&nes->ppu, addr & 7u);
+		take_back_nmi(nes);
 	}
 	else if (addr == 0x4015u)
 	{
@@ -136,6 +148,7 @@ nes_write(nes_t *nes, uint16_t addr, uint8_t value)
 	else if (addr < 0x4000u)
 	{
 		nes_ppu_reg_write(&nes->ppu, addr & 7u, value);
+		take_back_nmi(nes);
 	}
 	else if ((addr >= 0x4000u && addr <= 0x4013u) || addr == 0x4015u || addr == 0x4017u)
 	{

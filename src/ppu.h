@@ -59,6 +59,9 @@ typedef struct nes_ppu_s
 	bool odd;
 	bool frame_ready; // set when vblank starts; the frontend clears it
 	bool nmi;		  // an NMI edge for the console to hand to the CPU
+	bool skip_next;	  // this odd frame skips a dot
+	bool nmi_cancel;  // an access just after vblank began took the NMI back; the console drops its pending edge
+	bool vbl_skip;	  // $2002 was read on the dot before vblank: the flag is never set this frame
 
 	uint8_t nt_latch;
 	uint8_t at_latch;

@@ -47,11 +47,10 @@ Milestone 5 is the only one left. Each step keeps `make test asan analyze format
 Done: the cycle-interleaved bus (the PPU runs 2 dots before the CPU's bus access and 1 after; `DOTS_BEFORE_ACCESS`
 in `src/nes.c` is the value blargg's ROMs agree on), CPU dummy reads, and interrupt polling. `cpu_interrupts_v2`
 (all five), `cpu_dummy_reads`, `cpu_dummy_writes_*`, `branch_timing_tests`, `instr_timing`, `ppu_read_buffer`,
-`ppu_vbl_nmi` 03 and 05, and `mmc3_test_2/4-scanline_timing` pass.
+all of `ppu_vbl_nmi`, and `mmc3_test_2/4-scanline_timing` pass.
 
-3. **PPU races.** Still failing: `ppu_vbl_nmi` 02 (`$2002` read at the vblank dot), 06 (suppression), 07 and 08 (NMI
-   on/off timing) and 10 (odd-frame skip timing). Also `$2007` during rendering, OAM reads while rendering, open
-   bus decay, colour emphasis bits.
+3. **PPU races (mostly done).** All of `ppu_vbl_nmi` passes. Left: `$2007` during rendering, OAM reads while
+   rendering, open bus decay, colour emphasis bits.
 4. **Mapper leftovers.** MMC1 back-to-back write filtering, PRG-RAM enable/protect bits, the rev A MMC3 behaviour
    behind an option (`mmc3_test_2/6-MMC3_alt`).
 5. **APU accuracy.** The real DMC DMA cost (3 to 4 cycles depending on alignment, plus the dummy reads:
