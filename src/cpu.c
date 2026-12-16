@@ -194,9 +194,13 @@ tick(nes_cpu_t *c, bool second_half)
 	c->bus.tick(c->bus.ctx, second_half);
 	const bool nmi_rose = c->nmi && !nmi_before;
 	const uint32_t irq_rose = c->irq & ~irq_before;
-	const bool keep = second_half || c->late_accum;
+	const bool keep = second_half || c->late_keep;
 	c->late_nmi = (keep && c->late_nmi) || nmi_rose;
 	c->late_irq = (keep ? c->late_irq : 0u) | irq_rose;
+	if (!second_half)
+	{
+		c->late_keep = false;
+	}
 }
 
 static void
@@ -477,7 +481,7 @@ nes_cpu_reset(nes_cpu_t *c)
 	c->irq = 0;
 	c->late_nmi = false;
 	c->late_irq = 0;
-	c->late_accum = false;
+	c->late_keep = false;
 	c->i_valid = false;
 	c->jammed = false;
 	// The reset sequence is not run through the bus tick: the PPU and APU have their own reset.
@@ -509,13 +513,8 @@ branch(nes_cpu_t *c, bool taken, uint16_t target)
 		return 0;
 	}
 	const bool crossed = ((c->pc ^ target) & 0xFF00u) != 0;
-	if (crossed)
-	{
-		// The poll for this instruction happened after the operand fetch; later arrivals wait.
-		c->late_nmi = false;
-		c->late_irq = 0;
-		c->late_accum = true;
-	}
+	// A taken branch that stays on its page ignores an interrupt that rose in its last two cycles.
+	c->late_keep = !crossed;
 	(void)rd(c, c->pc);
 	if (crossed)
 	{
@@ -551,7 +550,6 @@ nes_cpu_step(nes_cpu_t *c)
 	const bool i_seen = c->i_valid ? c->i_prev : flag(c, NES_FLAG_I);
 	c->late_nmi = false;
 	c->late_irq = 0;
-	c->late_accum = false;
 	c->i_valid = false;
 	if (nmi_pending)
 	{
