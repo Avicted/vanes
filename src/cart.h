@@ -16,7 +16,8 @@ typedef enum nes_err_e
 	NES_ERR_TRUNCATED, // the file is shorter than its header says
 	NES_ERR_SIZE,	   // a zero or absurd PRG size
 	NES_ERR_MAPPER,	   // a mapper this emulator does not implement
-	NES_ERR_IO
+	NES_ERR_IO,
+	NES_ERR_STATE // a save state from another ROM, another build, or not a save state at all
 } nes_err_t;
 
 typedef enum nes_mirror_e

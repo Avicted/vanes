@@ -135,6 +135,8 @@ nes_err_str(nes_err_t err)
 		return "unsupported mapper";
 	case NES_ERR_IO:
 		return "could not read the file";
+	case NES_ERR_STATE:
+		return "not a save state of this game";
 	}
 	return "unknown error";
 }
