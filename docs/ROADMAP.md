@@ -41,8 +41,36 @@ counts five milestones, so 3 to 5 are below. The test ROMs live in `/home/avic/p
   every test ROM that has a `$6000` verdict.
 - Done when: the instr, cpu, ppu and apu test sets in `probe/nes-test-roms` pass.
 
+## Where we are (resume here)
+Branch `feat/cycle-interleaved-bus`, all committed, nothing half-done. Milestone 5 steps 1 to 3 are in; 4 to 7 remain.
+Check the state with `make test asan analyze format-check nestest`, then `make headless` and
+`tests/run_roms.sh $(cd /home/avic/projects/probe/nes-test-roms; ls ppu_vbl_nmi/rom_singles/*.nes)` (any ROM
+paths work; `result 00` is a pass).
+
+How the timing works now, since later steps build on it:
+- `src/cpu.c` runs every bus access as a cycle in two halves (`tick(c, false)`, access, `tick(c, true)`). Cycles an
+  instruction does not spend on the bus are padded by `finish()`.
+- `src/nes.c`: `bus_tick` runs the APU and `DOTS_BEFORE_ACCESS` (2) PPU dots in the first half, the other dot in
+  the second. OAM DMA and DMC fetches run as stolen cycles in place.
+- Interrupt polling: lines that rose in the last cycle are `late_nmi`/`late_irq` and wait for the next instruction.
+  CLI/SEI/PLP use the old I flag (`i_valid`/`i_prev`), the interrupt entry marks everything late so the handler's
+  first instruction runs, taken non-crossing branches also ignore the cycle before (`late_keep`), and OAM DMA marks
+  what rose during it as late.
+- `src/ppu.c`: `vbl_skip` (read the dot before vblank), `nmi_cancel` (read or `$2000` write 1 to 3 dots after; the
+  console clears the pending CPU NMI in `take_back_nmi`), `skip_next` (odd-frame skip, decided at dot 338).
+- The constants (`DOTS_BEFORE_ACCESS`, the dot windows, the dot-338 decision) were calibrated against blargg's
+  ROMs, not derived from documentation. If a later change breaks one of them, rerun `cpu_interrupts_v2` and
+  `ppu_vbl_nmi` first.
+
+Suggested next, in this order:
+1. Step 6, the frontend (fullscreen, gamepad, pause, screenshot, window title, save states): it is what a player
+   notices, and nothing else depends on it.
+2. Step 4, mapper leftovers, then step 5, APU accuracy (DMC DMA cost, `$4017` delay).
+3. The rest of step 3 (`$2007` and OAM reads while rendering, open bus decay, emphasis bits) when a ROM needs it:
+   none of the ROMs run so far exercise them. Candidates: `blargg_ppu_tests_2005.09.15b`, `oam_stress`, `ppu_open_bus`.
+
 ## What's next
-Milestone 5 is the only one left. Each step keeps `make test asan analyze format-check nestest` green.
+Each step keeps `make test asan analyze format-check nestest` green.
 
 Done: the cycle-interleaved bus (the PPU runs 2 dots before the CPU's bus access and 1 after; `DOTS_BEFORE_ACCESS`
 in `src/nes.c` is the value blargg's ROMs agree on), CPU dummy reads, and interrupt polling. `cpu_interrupts_v2`
@@ -72,6 +100,6 @@ and `apu_reset` and `apu_mixer` need a human (reset button, listening), so those
 flat 4 cycles and the frame counter's $4017 delay is approximate; both belong to milestone 5.
 
 Milestone 4 notes: `mmc3_test_2` 1, 2, 3 and 5 pass (6 is the MMC3 rev A behaviour, which contradicts 5; rev B is
-implemented), `mmc3_irq_tests` 1 to 3 pass. Failing and left to milestone 5: `mmc3_test_2/4-scanline_timing` and
-`ppu_read_buffer` (they need cycle-interleaved CPU/PPU and dummy reads). Not done: MMC1 ignoring back-to-back writes,
+implemented), `mmc3_irq_tests` 1 to 3 pass. `mmc3_test_2/4-scanline_timing` and `ppu_read_buffer` failed here and pass since the
+cycle-interleaved bus. Not done: MMC1 ignoring back-to-back writes,
 PRG-RAM enable/protect bits, and no real game of each mapper was available to boot (only the test ROMs).
