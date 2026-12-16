@@ -23,9 +23,9 @@ typedef struct nes_bus_s
 	uint8_t (*read)(void *ctx, uint16_t addr);
 	void (*write)(void *ctx, uint16_t addr, uint8_t value);
 	void *ctx;
-	// Optional: called once at the start of every CPU cycle, before that cycle's bus access, so the
-	// rest of the machine (PPU, APU, DMA) advances in step with the CPU. NULL for a bare CPU.
-	void (*tick)(void *ctx);
+	// Optional: called twice per CPU cycle so the rest of the machine (PPU, APU, DMA) advances in step with
+	// the CPU: first before that cycle's bus access, then (`second_half`) after it. NULL for a bare CPU.
+	void (*tick)(void *ctx, bool second_half);
 } nes_bus_t;
 
 typedef struct nes_cpu_s
@@ -41,6 +41,14 @@ typedef struct nes_cpu_s
 	bool nmi;		// an NMI edge waiting to be taken
 	uint32_t irq;	// one bit per asserted IRQ source (a level, not an edge)
 	bool jammed;	// executed a JAM opcode: only a reset recovers
+	// Interrupt polling sees the lines as they were before the instruction's last cycle, so what rose during
+	// that cycle waits for the next instruction. `late_*` are the lines that rose in the cycles after the poll.
+	bool late_nmi;
+	uint32_t late_irq;
+	bool late_accum; // keep OR-ing `late_*` across cycles (a taken branch that crosses a page polls early)
+	// CLI, SEI and PLP change I too late for the poll: the instruction after them still sees the old value.
+	bool i_valid;
+	bool i_prev;
 	nes_bus_t bus;
 } nes_cpu_t;
 
