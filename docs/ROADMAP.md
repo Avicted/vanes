@@ -62,11 +62,16 @@ How the timing works now, since later steps build on it:
   ROMs, not derived from documentation. If a later change breaks one of them, rerun `cpu_interrupts_v2` and
   `ppu_vbl_nmi` first.
 
+Done since: the frontend is complete (save states with F5/F9, drop a ROM on the window, gamepad hot-plug, east = A),
+the common mappers (9, 10, 11, 34, 40, 69, 71, 79, 180, 206), MMC1 write filtering and the PRG-RAM disable bit.
+Mappers get a per-CPU-cycle `cpu_tick` hook (cycle IRQs of 40 and 69) and `state_size` (for save states: the
+blob is raw struct copies, so it only loads into the same build; the cart's `state` must stay pointer-free).
+Real games that boot and play headless: SMB3, SMB2 Lost Levels. Out of scope so far: MMC5, VRC2/4/6, the unstable
+opcodes, open bus decay (`ppu_open_bus` #3), MMC3 rev A, player 2 from a second gamepad.
+
 Suggested next, in this order:
-1. Step 6, the frontend: fullscreen, gamepad, pause, screenshot and window title are in; save states remain
-   (a struct copy plus mapper state; check the arena layout first).
-2. Step 4, mapper leftovers, then step 5, APU accuracy (DMC DMA cost, `$4017` delay).
-3. The rest of step 3 (`$2007` and OAM reads while rendering, open bus decay, emphasis bits) when a ROM needs it:
+1. Step 5, APU accuracy (DMC DMA cost, `$4017` delay).
+2. The rest of step 3 (`$2007` and OAM reads while rendering, open bus decay, emphasis bits) when a ROM needs it:
    none of the ROMs run so far exercise them. Candidates: `blargg_ppu_tests_2005.09.15b`, `oam_stress`, `ppu_open_bus`.
 
 ## What's next
