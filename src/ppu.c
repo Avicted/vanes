@@ -123,6 +123,14 @@ nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 	switch (reg & 7u)
 	{
 	case 2:
+		if (p->scanline == VBLANK_LINE && p->dot == 1)
+		{
+			p->vbl_skip = true; // read on the dot before: it sees clear and the flag never rises
+		}
+		else if (p->scanline == VBLANK_LINE && (p->dot == 2 || p->dot == 3))
+		{
+			p->nmi_cancel = true; // sees the flag, but the NMI is suppressed
+		}
 		p->latch = (uint8_t)((p->status & 0xE0u) | (p->latch & 0x1Fu));
 		p->status &= (uint8_t)~NES_STATUS_VBLANK;
 		p->w = false;
@@ -165,10 +173,20 @@ nes_ppu_reg_write(nes_ppu_t *p, unsigned reg, uint8_t value)
 	switch (reg & 7u)
 	{
 	case 0:
-		if ((p->ctrl & NES_CTRL_NMI) == 0 && (value & NES_CTRL_NMI) != 0 && (p->status & NES_STATUS_VBLANK) != 0)
+	{
+		// A write lands about a dot later than a read does.
+		const bool cleared = p->scanline == PRE_RENDER && p->dot >= 1;
+		const bool vbl = (p->status & NES_STATUS_VBLANK) != 0 && !cleared;
+		if ((p->ctrl & NES_CTRL_NMI) == 0 && (value & NES_CTRL_NMI) != 0 && vbl)
 		{
 			p->nmi = true; // enabling NMI during vblank fires at once
 		}
+		if ((p->ctrl & NES_CTRL_NMI) != 0 && (value & NES_CTRL_NMI) == 0 && p->scanline == VBLANK_LINE && p->dot >= 1 &&
+			p->dot <= 3)
+		{
+			p->nmi_cancel = true; // turned off before the NMI got out
+		}
+	}
 		p->ctrl = value;
 		p->t = (uint16_t)((p->t & ~0x0C00u) | ((unsigned)(value & 3u) << 10));
 		break;
@@ -542,19 +560,27 @@ nes_ppu_tick(nes_ppu_t *p)
 	}
 	else if (line == VBLANK_LINE && dot == 1)
 	{
-		p->status |= NES_STATUS_VBLANK;
 		p->frame_ready = true;
-		if ((p->ctrl & NES_CTRL_NMI) != 0)
+		if (p->vbl_skip)
 		{
-			p->nmi = true;
+			p->vbl_skip = false;
+		}
+		else
+		{
+			p->status |= NES_STATUS_VBLANK;
+			if ((p->ctrl & NES_CTRL_NMI) != 0)
+			{
+				p->nmi = true;
+			}
 		}
 	}
 
-	// Advance. On odd frames the pre-render line is one dot short when rendering is on.
-	if (pre && dot == LAST_DOT - 1 && p->odd && rendering)
+	if (pre && dot == LAST_DOT - 2)
 	{
-		p->dot = LAST_DOT;
+		p->skip_next = p->odd && rendering; // the real PPU decides while dot 338 runs
 	}
+	// Advance. An odd frame is one dot short when rendering was on at dot 338 of the pre-render line (the
+	// real PPU drops dot 339 there; skipping dot 0 of line 0 instead makes the same length).
 	if (++p->dot > LAST_DOT)
 	{
 		p->dot = 0;
@@ -562,6 +588,11 @@ nes_ppu_tick(nes_ppu_t *p)
 		{
 			p->scanline = 0;
 			p->frame++;
+			if (p->skip_next)
+			{
+				p->skip_next = false;
+				p->dot = 1;
+			}
 			p->odd = !p->odd;
 		}
 	}

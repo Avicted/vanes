@@ -16,8 +16,7 @@ The CPU ticks the PPU and APU on every bus access (two PPU dots before the acces
 reads and writes land on the right dot. It does the dummy reads of indexed, implied and branch cycles, polls
 interrupts a cycle before an instruction ends (CLI/SEI/PLP latency, NMI hijacking BRK and IRQ, branch and
 OAM DMA quirks), and passes `cpu_interrupts_v2`, `cpu_dummy_reads`, the branch timing ROMs, `instr_timing`
-and `ppu_read_buffer`. The `$2002`/NMI race details that `ppu_vbl_nmi` 02, 06, 07, 08 and 10 test are not
-emulated yet.
+`ppu_read_buffer` and all ten `ppu_vbl_nmi` ROMs (the `$2002`/NMI races at vblank, and the odd-frame skip).
 
 ## Build
 

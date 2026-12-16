@@ -975,6 +975,37 @@ test_ppu_vblank_and_nmi(va_test_t *t)
 }
 
 static void
+test_ppu_reading_status_at_vblank_start(va_test_t *t)
+{
+	// Read on the dot before the flag rises: it reads clear and the flag never comes.
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_ppu_t *p = &nes->ppu;
+	nes_write(nes, 0x2000, 0x80);
+	while (!(p->scanline == 241 && p->dot == 1))
+	{
+		nes_ppu_tick(p);
+	}
+	VA_TEST_FALSE(t, (nes_read(nes, 0x2002) & 0x80) != 0);
+	nes_ppu_tick(p);
+	VA_TEST_FALSE(t, p->nmi);
+	VA_TEST_FALSE(t, (p->status & NES_STATUS_VBLANK) != 0);
+	nes_destroy(nes);
+
+	// Read a dot after it rose: the flag reads set, but the NMI is taken back.
+	nes = console((rom_spec_t){1, 0, 0, 0});
+	p = &nes->ppu;
+	nes_write(nes, 0x2000, 0x80);
+	while (!(p->scanline == 241 && p->dot == 2))
+	{
+		nes_ppu_tick(p);
+	}
+	nes->cpu.nmi = p->nmi; // what the console would have handed over
+	VA_TEST_TRUE(t, (nes_read(nes, 0x2002) & 0x80) != 0);
+	VA_TEST_FALSE(t, nes->cpu.nmi);
+	nes_destroy(nes);
+}
+
+static void
 test_ppu_vblank_clears_on_the_pre_render_line(va_test_t *t)
 {
 	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
@@ -1529,6 +1560,7 @@ main(void)
 		VA_TEST_CASE(test_ppu_nametable_mirroring),
 		VA_TEST_CASE(test_ppu_pattern_tables_come_from_the_cartridge),
 		VA_TEST_CASE(test_ppu_vblank_and_nmi),
+		VA_TEST_CASE(test_ppu_reading_status_at_vblank_start),
 		VA_TEST_CASE(test_ppu_vblank_clears_on_the_pre_render_line),
 		VA_TEST_CASE(test_ppu_frame_takes_29780_cycles),
 		VA_TEST_CASE(test_oam_dma_copies_a_page_and_stalls),
