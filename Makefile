@@ -1,0 +1,102 @@
+# vanes: an NES emulator on the va_c_libs headers. Native toolchain: gcc, clang, valgrind,
+# clang-format, clang-tidy (and raylib for the windowed build).
+JOBS ?= $(shell n=$$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2); [ $$n -gt 1 ] && echo $$((n - 1)) || echo 1)
+MAKEFLAGS += -j$(JOBS) --output-sync=target
+
+VA_C_LIBS ?= ../va_c_libs
+
+WARN   := -Wall -Wextra -Werror -Wpedantic -Wshadow -Wformat=2 -Wundef -Wcast-qual \
+          -Wstrict-prototypes -Wmissing-prototypes -Wdouble-promotion
+CFLAGS := -std=c11 -g -O2 $(WARN) -D_DEFAULT_SOURCE -Isrc -Ithird_party/va
+SAN    := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+
+CORE    := $(filter-out src/main_%.c,$(wildcard src/*.c))
+HEADERS := $(wildcard src/*.h) $(wildcard third_party/va/*.h)
+FIRST_PARTY := src/*.c src/*.h tests/*.c
+
+VARIANTS := gcc clang gcc-asan clang-asan
+cc_gcc := gcc
+cc_clang := clang
+cc_gcc-asan := gcc
+cc_clang-asan := clang
+fl_gcc :=
+fl_clang :=
+fl_gcc-asan := $(SAN)
+fl_clang-asan := $(SAN)
+ENV_gcc-asan := ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+ENV_clang-asan := $(ENV_gcc-asan)
+
+define VARIANT_RULES
+build/$(1)/test_nes: tests/test_nes.c $(CORE) $(HEADERS)
+	@mkdir -p $$(@D)
+	$(cc_$(1)) $(CFLAGS) $(fl_$(1)) tests/test_nes.c $(CORE) -o $$@ -lm
+
+build/$(1)/vanes-headless: src/main_headless.c $(CORE) $(HEADERS)
+	@mkdir -p $$(@D)
+	$(cc_$(1)) $(CFLAGS) $(fl_$(1)) src/main_headless.c $(CORE) -o $$@ -lm
+
+.PHONY: run-$(1)
+run-$(1): build/$(1)/test_nes build/$(1)/vanes-headless
+	@echo "== $(1): test_nes"; $(ENV_$(1)) build/$(1)/test_nes
+endef
+$(foreach v,$(VARIANTS),$(eval $(call VARIANT_RULES,$(v))))
+
+.DEFAULT_GOAL := help
+
+## help: list the targets
+.PHONY: help
+help:
+	@grep -hE '^## ' Makefile | sed -E 's/^## ([^:]+): (.*)/  \1\t\2/' | column -t -s "$$(printf '\t')"
+
+## headless: build build/gcc/vanes-headless (no window, no raylib)
+.PHONY: headless
+headless: build/gcc/vanes-headless
+
+## test: unit tests with gcc and clang
+.PHONY: test
+test: run-gcc run-clang
+
+## asan: the unit tests under ASan + UBSan with gcc and clang
+.PHONY: asan
+asan: run-gcc-asan run-clang-asan
+
+## valgrind: the test binary under valgrind, in the va_c_libs dev image (valgrind dies with SIGILL natively on some new CPUs)
+DEV_IMAGE ?= va-c-libs-dev
+.PHONY: valgrind
+valgrind:
+	docker run --rm --user $$(id -u):$$(id -g) -v "$$PWD":/work -w /work $(DEV_IMAGE) sh -c \
+		'mkdir -p build/docker && gcc $(CFLAGS) tests/test_nes.c $(CORE) -o build/docker/test_nes -lm && \
+		echo "== valgrind: test_nes" && valgrind -q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
+		--error-exitcode=1 build/docker/test_nes | tail -1'
+
+## analyze: gcc -fanalyzer and clang-tidy over src/ and tests/
+ANALYZE_SRCS := $(CORE) src/main_headless.c tests/test_nes.c
+.PHONY: analyze $(addprefix analyze-gcc-,$(ANALYZE_SRCS)) $(addprefix analyze-tidy-,$(ANALYZE_SRCS))
+analyze: $(addprefix analyze-gcc-,$(ANALYZE_SRCS)) $(addprefix analyze-tidy-,$(ANALYZE_SRCS))
+$(addprefix analyze-gcc-,$(ANALYZE_SRCS)): analyze-gcc-%:
+	@echo "analyze: gcc -fanalyzer $*"
+	@gcc $(CFLAGS) -fanalyzer -c -o /dev/null $*
+$(addprefix analyze-tidy-,$(ANALYZE_SRCS)): analyze-tidy-%:
+	@echo "analyze: clang-tidy $*"
+	@clang-tidy --quiet $* -- $(CFLAGS)
+
+## format: clang-format the first-party sources in place
+.PHONY: format
+format:
+	clang-format -i $(FIRST_PARTY)
+
+## format-check: fail if a first-party source is not formatted
+.PHONY: format-check
+format-check:
+	clang-format --dry-run --Werror $(FIRST_PARTY)
+
+## vendor: re-copy the va_c_libs headers from $(VA_C_LIBS) and restamp third_party/va/VERSION
+.PHONY: vendor
+vendor:
+	cp $(VA_C_LIBS)/include/va_*.h third_party/va/
+	echo "https://github.com/Avicted/va_c_libs $$(git -C $(VA_C_LIBS) rev-parse HEAD) ($$(date +%F))" > third_party/va/VERSION
+
+## clean: remove build/
+.PHONY: clean
+clean:
+	rm -rf build

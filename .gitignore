@@ -1,0 +1,8 @@
+build/
+*.sav
+*.state
+*.wav
+*.ppm
+vgcore.*
+compile_commands.json
+.cache/

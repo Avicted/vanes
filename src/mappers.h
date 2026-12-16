@@ -1,0 +1,39 @@
+// Cartridge boards. A mapper decides what the CPU sees at $4020-$FFFF.
+#ifndef NES_MAPPERS_H
+#define NES_MAPPERS_H
+
+#include "cart.h"
+
+typedef struct nes_cart_s nes_cart_t;
+
+typedef struct nes_mapper_ops_s
+{
+	const char *name;
+	// Allocates the board's state from the arena; false when the arena is full.
+	bool (*init)(nes_cart_t *cart, va_arena_t *arena);
+	uint8_t (*cpu_read)(nes_cart_t *cart, uint16_t addr, uint8_t open_bus);
+	void (*cpu_write)(nes_cart_t *cart, uint16_t addr, uint8_t value);
+} nes_mapper_ops_t;
+
+// A loaded cartridge: the parsed header plus private copies of the ROM, so the file buffer can go.
+struct nes_cart_s
+{
+	nes_header_t header; // prg and chr are repointed at the copies below
+	uint8_t *prg_ram;	 // header.prg_ram_size bytes
+	uint8_t *chr_ram;	 // header.chr_ram_size bytes
+	const nes_mapper_ops_t *ops;
+	void *state;
+};
+
+// mapper number (uint16_t) -> const nes_mapper_ops_t *
+void
+nes_mappers_init(va_map_t *registry, va_arena_t *arena);
+
+const nes_mapper_ops_t *
+nes_mappers_find(va_map_t *registry, uint16_t mapper);
+
+// Copies the image into the arena and wires up its mapper.
+nes_err_t
+nes_cart_load(nes_cart_t *cart, va_arena_t *arena, va_map_t *registry, const uint8_t *data, size_t len);
+
+#endif
