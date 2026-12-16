@@ -5,7 +5,8 @@
 #include <raylib.h>
 #include <stdio.h>
 
-#define SCALE 3
+#define SCALE		3
+#define AUDIO_CHUNK 1024 // samples handed to raylib at a time
 
 static const struct
 {
@@ -37,11 +38,24 @@ main(int argc, char **argv)
 		return 1;
 	}
 
-	SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
+	char save_path[1024];
+	const bool have_save = nes_save_path(argv[1], save_path, sizeof save_path);
+	if (have_save && nes_load_save(nes, save_path) != NES_OK)
+	{
+		fprintf(stderr, "%s: ignoring a save file of the wrong size\n", save_path);
+	}
+
+	SetConfigFlags(FLAG_WINDOW_RESIZABLE);
 	InitWindow(NES_SCREEN_W * SCALE, NES_SCREEN_H * SCALE, "vanes");
 	SetWindowMinSize(NES_SCREEN_W, NES_SCREEN_H);
-	SetTargetFPS(60); // NTSC is 60.10 Hz; close enough until the audio clock drives the timing
 	SetExitKey(KEY_ESCAPE);
+
+	// The sound card is the clock: a frame is only emulated once it has drained the backlog, so the
+	// speed is the exact NTSC 60.10 Hz and the picture follows the sound.
+	InitAudioDevice();
+	SetAudioStreamBufferSizeDefault(AUDIO_CHUNK);
+	const AudioStream stream = LoadAudioStream(NES_SAMPLE_RATE, 16, 1);
+	PlayAudioStream(stream);
 
 	static uint8_t rgba[NES_SCREEN_W * NES_SCREEN_H * 4];
 	const Image image = {rgba, NES_SCREEN_W, NES_SCREEN_H, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
@@ -91,7 +105,29 @@ main(int argc, char **argv)
 		ClearBackground(BLACK);
 		DrawTexturePro(tex, src, dst, (Vector2){0, 0}, 0, WHITE);
 		EndDrawing();
+
+		for (;;)
+		{
+			if (IsAudioStreamProcessed(stream) && nes_apu_available(&nes->apu) >= AUDIO_CHUNK)
+			{
+				int16_t chunk[AUDIO_CHUNK];
+				(void)nes_apu_drain(&nes->apu, chunk, AUDIO_CHUNK);
+				UpdateAudioStream(stream, chunk, AUDIO_CHUNK);
+			}
+			if (nes_apu_available(&nes->apu) < 2 * AUDIO_CHUNK)
+			{
+				break;
+			}
+			WaitTime(0.001);
+		}
 	}
+
+	if (have_save && nes_write_save(nes, save_path) != NES_OK)
+	{
+		fprintf(stderr, "cannot write %s\n", save_path);
+	}
+	UnloadAudioStream(stream);
+	CloseAudioDevice();
 
 	UnloadTexture(tex);
 	CloseWindow();

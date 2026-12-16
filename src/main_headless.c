@@ -11,6 +11,7 @@ static void
 usage(void)
 {
 	fprintf(stderr, "usage: vanes-headless ROM.nes [--steps N] [--frames N [--ppm out.ppm]] [--blargg] "
+					"[--wav out.wav] "
 					"[--nestest nestest.log]\n");
 }
 
@@ -130,6 +131,77 @@ write_ppm(const nes_ppu_t *ppu, const char *path)
 	return fclose(f) == 0;
 }
 
+// A 16-bit mono WAV file written a frame at a time: the header is patched when it is closed.
+typedef struct wav_s
+{
+	FILE *f;
+	uint32_t bytes;
+} wav_t;
+
+static void
+put32(uint8_t *p, uint32_t v)
+{
+	for (unsigned i = 0; i < 4; i++)
+	{
+		p[i] = (uint8_t)(v >> (8 * i));
+	}
+}
+
+static void
+wav_header(wav_t *w)
+{
+	uint8_t h[44] = {0};
+	memcpy(h, "RIFFsizeWAVEfmt ", 16);
+	h[16] = 16; // PCM format chunk size
+	h[20] = 1;	// PCM
+	h[22] = 1;	// mono
+	h[32] = 2;	// bytes per frame
+	h[34] = 16; // bits per sample
+	memcpy(h + 36, "data", 4);
+	put32(h + 4, 36 + w->bytes);
+	put32(h + 24, NES_SAMPLE_RATE);
+	put32(h + 28, NES_SAMPLE_RATE * 2);
+	put32(h + 40, w->bytes);
+	(void)fwrite(h, 1, sizeof h, w->f);
+}
+
+static bool
+wav_open(wav_t *w, const char *path)
+{
+	w->bytes = 0;
+	w->f = fopen(path, "wb");
+	if (w->f != NULL)
+	{
+		wav_header(w);
+	}
+	return w->f != NULL;
+}
+
+// Moves what the APU has mixed so far into the file.
+static void
+wav_drain(wav_t *w, nes_apu_t *apu)
+{
+	int16_t buf[1024];
+	size_t n = 0;
+	while ((n = nes_apu_drain(apu, buf, 1024)) > 0)
+	{
+		for (size_t i = 0; i < n; i++)
+		{
+			const uint8_t le[2] = {(uint8_t)(uint16_t)buf[i], (uint8_t)((uint16_t)buf[i] >> 8)};
+			(void)fwrite(le, 1, 2, w->f);
+		}
+		w->bytes += (uint32_t)(n * 2);
+	}
+}
+
+static bool
+wav_close(wav_t *w)
+{
+	(void)fseek(w->f, 0, SEEK_SET);
+	wav_header(w);
+	return fclose(w->f) == 0;
+}
+
 // Blargg's newer test ROMs report through PRG-RAM: $6001-$6003 hold DE B0 61 once the protocol is
 // live, $6000 is $80 while the test runs and the result code after it, and $6004 is a text message.
 static int
@@ -167,6 +239,7 @@ main(int argc, char **argv)
 	const char *rom_path = NULL;
 	const char *nestest_log = NULL;
 	const char *ppm_path = NULL;
+	const char *wav_path = NULL;
 	long steps = 0;
 	long frames = 0;
 	bool blargg = false;
@@ -183,6 +256,10 @@ main(int argc, char **argv)
 		else if (strcmp(argv[i], "--ppm") == 0 && i + 1 < argc)
 		{
 			ppm_path = argv[++i];
+		}
+		else if (strcmp(argv[i], "--wav") == 0 && i + 1 < argc)
+		{
+			wav_path = argv[++i];
 		}
 		else if (strcmp(argv[i], "--blargg") == 0)
 		{
@@ -227,6 +304,13 @@ main(int argc, char **argv)
 		   nes->cart.ops->name, h->prg_size / 1024, h->chr_size / 1024, h->chr_size == 0 ? " (RAM)" : "",
 		   h->battery ? "battery" : "no battery", (unsigned long long)nes->fingerprint);
 
+	char save_path[1024];
+	const bool have_save = nes_save_path(rom_path, save_path, sizeof save_path);
+	if (have_save && nes_load_save(nes, save_path) != NES_OK)
+	{
+		fprintf(stderr, "%s: ignoring a save file of the wrong size\n", save_path);
+	}
+
 	int status = 0;
 	if (nestest_log != NULL)
 	{
@@ -238,9 +322,25 @@ main(int argc, char **argv)
 	}
 	else if (frames > 0)
 	{
+		wav_t wav = {NULL, 0};
+		if (wav_path != NULL && !wav_open(&wav, wav_path))
+		{
+			fprintf(stderr, "cannot write %s\n", wav_path);
+			nes_destroy(nes);
+			return 1;
+		}
 		for (long i = 0; i < frames; i++)
 		{
 			nes_run_frame(nes);
+			if (wav.f != NULL)
+			{
+				wav_drain(&wav, &nes->apu);
+			}
+		}
+		if (wav.f != NULL && !wav_close(&wav))
+		{
+			fprintf(stderr, "cannot write %s\n", wav_path);
+			status = 1;
 		}
 		// A fingerprint of the last picture: a cheap way to notice that rendering changed.
 		printf("after %ld frames: picture %016llX\n", frames,
@@ -258,6 +358,11 @@ main(int argc, char **argv)
 			nes_step(nes);
 		}
 		print_regs(stdout, nes);
+	}
+	if (have_save && frames > 0 && nes_write_save(nes, save_path) != NES_OK)
+	{
+		fprintf(stderr, "cannot write %s\n", save_path);
+		status = 1;
 	}
 	nes_destroy(nes);
 	return status;

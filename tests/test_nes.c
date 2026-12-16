@@ -574,7 +574,7 @@ build_rom(uint8_t *out, size_t cap, rom_spec_t spec, const uint8_t *code, size_t
 	return total;
 }
 
-static uint8_t rom_buf[16 + 512 + 32768 + 8192];
+static uint8_t rom_buf[16 + 512 + 131072 + 32768];
 
 static void
 test_header_fields(va_test_t *t)
@@ -674,7 +674,7 @@ static void
 test_unsupported_mapper_is_reported(va_test_t *t)
 {
 	const uint8_t code[] = {0xEA};
-	const size_t n = build_rom(rom_buf, sizeof rom_buf, (rom_spec_t){1, 1, 0x10, 0x00}, code, sizeof code);
+	const size_t n = build_rom(rom_buf, sizeof rom_buf, (rom_spec_t){1, 1, 0x50, 0x00}, code, sizeof code);
 	nes_t *nes = NULL;
 	VA_TEST_INT_EQ(t, nes_create(&nes, rom_buf, n), NES_ERR_MAPPER);
 	VA_TEST_NULL(t, nes);
@@ -950,6 +950,454 @@ test_controller_shift_order(va_test_t *t)
 	nes_destroy(nes);
 }
 
+// ---- APU ----
+
+static void
+tick_apu(nes_apu_t *a, unsigned cycles)
+{
+	for (unsigned i = 0; i < cycles; i++)
+	{
+		nes_apu_tick(a);
+	}
+}
+
+static void
+test_apu_length_table(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_write(nes, 0x4015, 0x0F);
+	const uint8_t want[4] = {10, 254, 20, 2}; // the first row of the table
+	for (unsigned i = 0; i < 4; i++)
+	{
+		nes_write(nes, 0x4003, (uint8_t)(i << 3));
+		VA_TEST_INT_EQ(t, nes->apu.pulse[0].length, want[i]);
+	}
+	nes_write(nes, 0x4003, 0x1F << 3);
+	VA_TEST_INT_EQ(t, nes->apu.pulse[0].length, 30);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x01, 0x01);
+	nes_write(nes, 0x4015, 0x00); // disabling a channel clears its length
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x0F, 0);
+	nes_write(nes, 0x4003, 0x08); // and a disabled channel ignores loads
+	VA_TEST_INT_EQ(t, nes->apu.pulse[0].length, 0);
+	nes_destroy(nes);
+}
+
+static void
+test_apu_frame_counter_raises_and_clears_its_irq(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_apu_t *a = &nes->apu;
+	a->fc_cycle = 0;
+	tick_apu(a, 29826);
+	VA_TEST_INT_EQ(t, a->irq & NES_IRQ_FRAME, 0);
+	tick_apu(a, 4);
+	VA_TEST_INT_EQ(t, a->irq & NES_IRQ_FRAME, NES_IRQ_FRAME);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x40, 0x40);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x40, 0); // reading the status clears it
+	nes_write(nes, 0x4017, 0x40);						// inhibit
+	tick_apu(a, 3 * 29830);
+	VA_TEST_INT_EQ(t, a->irq & NES_IRQ_FRAME, 0);
+	nes_destroy(nes);
+}
+
+static void
+test_apu_five_step_mode_has_no_irq(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_apu_t *a = &nes->apu;
+	nes_write(nes, 0x4015, 0x01);
+	nes_write(nes, 0x4000, 0x00);
+	nes_write(nes, 0x4003, 0x18); // length 2
+	nes_write(nes, 0x4017, 0x80); // 5-step: clocks the length counter at once, after the delay
+	tick_apu(a, 8);
+	VA_TEST_INT_EQ(t, a->pulse[0].length, 1);
+	tick_apu(a, 2 * 37282);
+	VA_TEST_INT_EQ(t, a->irq & NES_IRQ_FRAME, 0);
+	nes_destroy(nes);
+}
+
+static void
+test_apu_mixer_matches_the_nonlinear_formula(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_apu_t *a = &nes->apu;
+	a->tri.seq = 15; // the triangle holds its last step; step 15 is level 0
+	VA_TEST_TRUE(t, nes_apu_mix(a) == 0.0f);
+	a->dmc.level = 127;
+	const double want = 159.79 / (1.0 / (127.0 / 22638.0) + 100.0);
+	VA_TEST_TRUE(t, fabs((double)nes_apu_mix(a) - want) < 0.002);
+	a->dmc.level = 0;
+	nes_write(nes, 0x4015, 0x03);
+	nes_write(nes, 0x4000, 0x3F); // constant volume 15, length halted
+	nes_write(nes, 0x4004, 0x3F);
+	nes_write(nes, 0x4002, 0x40);
+	nes_write(nes, 0x4006, 0x40);
+	nes_write(nes, 0x4003, 0x08);
+	nes_write(nes, 0x4007, 0x08);
+	a->pulse[0].seq = 1; // a high step of duty 0
+	a->pulse[1].seq = 1;
+	a->pulse[0].duty = 0;
+	a->pulse[1].duty = 0;
+	const double both = 95.88 / (8128.0 / 30.0 + 100.0);
+	VA_TEST_TRUE(t, fabs((double)nes_apu_mix(a) - both) < 0.0005);
+	nes_destroy(nes);
+}
+
+static void
+test_apu_sweep_mutes_and_negates_differently(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_apu_t *a = &nes->apu;
+	a->pulse[0].sweep_negate = a->pulse[1].sweep_negate = true;
+	a->pulse[0].sweep_shift = a->pulse[1].sweep_shift = 1;
+	// Pulse 1 subtracts one more than pulse 2 (one's complement against two's complement): each is
+	// observable through the period a sweep clock writes back.
+	for (unsigned i = 0; i < 2; i++)
+	{
+		a->pulse[i].sweep_on = true;
+		a->pulse[i].sweep_divider = 0;
+		a->pulse[i].length = 1;
+	}
+	nes_write(nes, 0x4015, 0x03);
+	nes_write(nes, 0x4003, 0x08);
+	nes_write(nes, 0x4007, 0x08);
+	a->pulse[0].period = 0x100;
+	a->pulse[1].period = 0x100;
+	a->pulse[0].sweep_reload = a->pulse[1].sweep_reload = false;
+	tick_apu(a, 14913 + 10); // past the first half-frame clock
+	VA_TEST_INT_EQ(t, a->pulse[0].period, 0x100 - 0x80 - 1);
+	VA_TEST_INT_EQ(t, a->pulse[1].period, 0x100 - 0x80);
+	nes_destroy(nes);
+}
+
+static void
+test_apu_noise_sequence(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_apu_t *a = &nes->apu;
+	VA_TEST_INT_EQ(t, a->noise.shift, 1);
+	nes_write(nes, 0x400E, 0x00);			   // period 4, long mode
+	tick_apu(a, 2 * 4);						   // a noise step every 4 timer clocks of 2 CPU cycles
+	VA_TEST_INT_EQ(t, a->noise.shift, 0x4000); // 1 ^ 0 feeds bit 14
+	nes_write(nes, 0x400E, 0x80);
+	a->noise.shift = 1;
+	a->noise.timer = 0;
+	tick_apu(a, 2 * 4);
+	VA_TEST_INT_EQ(t, a->noise.shift, 0x4000);
+	nes_destroy(nes);
+}
+
+static void
+test_apu_dmc_plays_a_sample_and_raises_its_irq(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_apu_t *a = &nes->apu;
+	nes_write(nes, 0x4010, 0x8F); // IRQ on, no loop, fastest rate (54 cycles)
+	nes_write(nes, 0x4012, 0x00); // $C000
+	nes_write(nes, 0x4013, 0x01); // 17 bytes
+	nes_write(nes, 0x4015, 0x10);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x10, 0x10);
+	VA_TEST_INT_EQ(t, a->dmc.length, 16); // the first byte was fetched at once
+	VA_TEST_INT_EQ(t, a->dmc_stall, 4);
+	for (unsigned i = 0; i < 17 * 8 * 54 + 200; i++)
+	{
+		nes_apu_tick(a);
+		a->dmc_stall = 0;
+	}
+	VA_TEST_INT_EQ(t, a->dmc.length, 0);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x90, 0x80); // finished, IRQ flag up
+	nes_write(nes, 0x4015, 0x10 & 0);					   // writing $4015 acknowledges it
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x80, 0);
+	nes_destroy(nes);
+}
+
+static void
+test_apu_irq_reaches_the_cpu(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes->apu.fc_cycle = 29820;
+	nes->cpu.p = (uint8_t)(nes->cpu.p & ~(1u << NES_FLAG_I));
+	for (unsigned i = 0; i < 10; i++)
+	{
+		nes_step(nes);
+	}
+	VA_TEST_INT_EQ(t, nes->cpu.irq & NES_IRQ_FRAME, NES_IRQ_FRAME);
+	nes_destroy(nes);
+}
+
+static void
+test_apu_makes_48k_samples(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes->apu.tri.seq = 15;
+	for (unsigned i = 0; i < NES_CPU_HZ / 10; i++)
+	{
+		nes_apu_tick(&nes->apu);
+	}
+	const size_t n = nes_apu_available(&nes->apu);
+	VA_TEST_TRUE(t, n >= 4799 && n <= 4801);
+	int16_t buf[64];
+	VA_TEST_INT_EQ(t, nes_apu_drain(&nes->apu, buf, 64), 64);
+	VA_TEST_INT_EQ(t, nes_apu_available(&nes->apu), n - 64);
+	for (unsigned i = 0; i < 64; i++)
+	{
+		VA_TEST_INT_EQ(t, buf[i], 0); // silence in, silence out
+	}
+	nes_destroy(nes);
+}
+
+// ---- mappers ----
+
+// A console whose 16 KiB PRG banks start with the byte bank+1 and whose 8 KiB CHR banks start with
+// 0x80+bank, so a read tells which bank is mapped. (Bank 0's first byte replaces the NOP.)
+static nes_t *
+marked_console(rom_spec_t spec)
+{
+	const uint8_t code[] = {0xEA};
+	const size_t n = build_rom(rom_buf, sizeof rom_buf, spec, code, sizeof code);
+	const size_t trainer = (spec.flags6 & 4u) != 0 ? 512u : 0u;
+	uint8_t *prg = rom_buf + 16 + trainer;
+	for (unsigned i = 0; i < spec.prg_banks; i++)
+	{
+		prg[(size_t)i * 16384u] = (uint8_t)(i + 1u);
+	}
+	for (unsigned i = 0; i < spec.chr_banks; i++)
+	{
+		prg[(size_t)spec.prg_banks * 16384u + (size_t)i * 8192u] = (uint8_t)(0x80u + i);
+	}
+	nes_t *nes = NULL;
+	if (n == 0 || nes_create(&nes, rom_buf, n) != NES_OK)
+	{
+		fputs("test setup: cannot build a console\n", stderr);
+		exit(1);
+	}
+	return nes;
+}
+
+static void
+test_uxrom_switches_the_low_bank(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){8, 0, 0x20, 0x00});
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 1);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 8); // the last bank is fixed
+	nes_write(nes, 0x8000, 3);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 4);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 8);
+	nes_destroy(nes);
+}
+
+static void
+test_cnrom_switches_chr(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){2, 4, 0x30, 0x00});
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x80);
+	nes_write(nes, 0x8000, 2);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x82);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 1); // PRG does not move
+	nes_destroy(nes);
+}
+
+static void
+test_axrom_selects_32k_and_a_nametable(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){8, 0, 0x70, 0x00});
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 1);
+	nes_write(nes, 0x8000, 0x12); // bank 2 (32 KiB), second nametable
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 5);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 6);
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_SINGLE_HI);
+	nes_write(nes, 0x8000, 0x00);
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_SINGLE_LO);
+	nes_destroy(nes);
+}
+
+static void
+test_gxrom_selects_prg_and_chr(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){4, 4, 0x20, 0x40});
+	VA_TEST_INT_EQ(t, nes->cart.header.mapper, 66);
+	nes_write(nes, 0x8000, 0x13); // PRG 32 KiB bank 1, CHR bank 3
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 3);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x83);
+	nes_destroy(nes);
+}
+
+// Five serial writes load a register; the register is picked by the address of the last one.
+static void
+mmc1_load(nes_t *nes, uint16_t addr, uint8_t value)
+{
+	for (unsigned i = 0; i < 5; i++)
+	{
+		nes_write(nes, addr, (uint8_t)((value >> i) & 1u));
+	}
+}
+
+static void
+test_mmc1_serial_registers(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){8, 4, 0x10, 0x00});
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 8); // power-on: last bank fixed
+	mmc1_load(nes, 0xE000, 2);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 3);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 8);
+	mmc1_load(nes, 0x8000, 0x08 | 0x02); // PRG mode 2 (first fixed), vertical
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_VERTICAL);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 1);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 3);
+	mmc1_load(nes, 0x8000, 0x00); // 32 KiB mode, one-screen low
+	mmc1_load(nes, 0xE000, 5);	  // the low bit is ignored: banks 4 and 5
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 5);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 6);
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_SINGLE_LO);
+	// 4 KiB CHR mode: the registers pick 4 KiB banks, so bank 3 is the second half of 8 KiB bank 1.
+	mmc1_load(nes, 0x8000, 0x10);
+	mmc1_load(nes, 0xA000, 2);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x81);
+	mmc1_load(nes, 0xA000, 3);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0);
+	mmc1_load(nes, 0xA000, 0);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x80);
+	// A write with bit 7 set restarts the shift register and fixes the last bank at $C000.
+	nes_write(nes, 0xE000, 1);
+	nes_write(nes, 0xE000, 0x80);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 8);
+	nes_destroy(nes);
+}
+
+static void
+mmc3_reg(nes_t *nes, uint8_t select, uint8_t value)
+{
+	nes_write(nes, 0x8000, select);
+	nes_write(nes, 0x8001, value);
+}
+
+static void
+test_mmc3_prg_banking(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){8, 2, 0x40, 0x00}); // 16 banks of 8 KiB
+	// 8 KiB banks are not marked individually, only every second one is (16 KiB granularity), so
+	// pick even banks: bank 2 starts 16 KiB bank 2 (marker 2).
+	mmc3_reg(nes, 6, 2);
+	mmc3_reg(nes, 7, 4);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 2);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xA000), 3);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 8); // second to last 8 KiB bank: 16 KiB bank 7 (marker 8)
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xE000), 0);
+	nes_write(nes, 0x8000, 0x46); // PRG mode 1: $8000 and $C000 swap
+	VA_TEST_INT_EQ(t, nes_read(nes, 0xC000), 2);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x8000), 8);
+	nes_write(nes, 0xA000, 1);
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_HORIZONTAL);
+	nes_write(nes, 0xA000, 0);
+	VA_TEST_INT_EQ(t, nes->cart.mirror, NES_MIRROR_VERTICAL);
+	nes_destroy(nes);
+}
+
+static void
+test_mmc3_chr_banking_and_inversion(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){2, 4, 0x40, 0x00}); // 32 KiB CHR: 32 banks of 1 KiB
+	mmc3_reg(nes, 0, 8);										 // R0, 2 KiB at $0000: 1 KiB banks 8 and 9
+	mmc3_reg(nes, 2, 16);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x81); // CHR bank 1 begins at 1 KiB bank 8
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x1000), 0x82); // R2 at $1000: 1 KiB bank 16
+	nes_write(nes, 0x8000, 0x80);							  // inversion: the halves swap
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x0000), 0x82);
+	VA_TEST_INT_EQ(t, nes_ppu_read(&nes->ppu, 0x1000), 0x81);
+	nes_destroy(nes);
+}
+
+// A12 low for a while, then high.
+static void
+mmc3_edge(nes_t *nes, uint64_t dot)
+{
+	nes->cart.ops->ppu_bus(&nes->cart, 0x0000, dot);
+	nes->cart.ops->ppu_bus(&nes->cart, 0x1000, dot + 20);
+}
+
+static void
+test_mmc3_irq_counts_a12_edges(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){2, 1, 0x40, 0x00});
+	nes_write(nes, 0xC000, 2); // latch
+	nes_write(nes, 0xC001, 0); // reload
+	nes_write(nes, 0xE001, 0); // enable
+	mmc3_edge(nes, 100);	   // reloads to 2
+	mmc3_edge(nes, 200);	   // 1
+	VA_TEST_FALSE(t, nes->cart.irq);
+	mmc3_edge(nes, 300); // 0: IRQ
+	VA_TEST_TRUE(t, nes->cart.irq);
+	nes_write(nes, 0xE000, 0); // disable acknowledges
+	VA_TEST_FALSE(t, nes->cart.irq);
+	nes_destroy(nes);
+}
+
+static void
+test_mmc3_irq_ignores_a12_glitches(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){2, 1, 0x40, 0x00});
+	nes_write(nes, 0xC000, 0);
+	nes_write(nes, 0xC001, 0);
+	nes_write(nes, 0xE001, 0);
+	nes->cart.ops->ppu_bus(&nes->cart, 0x1000, 10); // the board starts with A12 low: a first rise
+	VA_TEST_TRUE(t, nes->cart.irq);					// reload 0 counts as zero at once
+	nes_write(nes, 0xE000, 0);
+	nes_write(nes, 0xE001, 0);
+	nes->cart.ops->ppu_bus(&nes->cart, 0x0000, 50);
+	nes->cart.ops->ppu_bus(&nes->cart, 0x1000, 53); // low for 3 dots only: filtered
+	VA_TEST_FALSE(t, nes->cart.irq);
+	nes->cart.ops->ppu_bus(&nes->cart, 0x0000, 60);
+	nes->cart.ops->ppu_bus(&nes->cart, 0x1000, 70);
+	VA_TEST_TRUE(t, nes->cart.irq);
+	nes_destroy(nes);
+}
+
+static void
+test_mmc3_irq_reaches_the_cpu(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){2, 1, 0x40, 0x00});
+	nes->cart.irq = true;
+	nes_step(nes);
+	VA_TEST_INT_EQ(t, nes->cpu.irq & NES_IRQ_MAPPER, NES_IRQ_MAPPER);
+	nes->cart.irq = false;
+	nes_step(nes);
+	VA_TEST_INT_EQ(t, nes->cpu.irq & NES_IRQ_MAPPER, 0);
+	nes_destroy(nes);
+}
+
+static void
+test_battery_ram_round_trips_through_a_file(va_test_t *t)
+{
+	const char *path = "build/test_battery.sav";
+	nes_t *nes = console((rom_spec_t){1, 1, 0x02, 0x00});
+	nes_write(nes, 0x6000, 0xA5);
+	nes_write(nes, 0x7FFF, 0x5A);
+	VA_TEST_INT_EQ(t, nes_write_save(nes, path), NES_OK);
+	nes_destroy(nes);
+
+	nes = console((rom_spec_t){1, 1, 0x02, 0x00});
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x6000), 0);
+	VA_TEST_INT_EQ(t, nes_load_save(nes, path), NES_OK);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x6000), 0xA5);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x7FFF), 0x5A);
+	nes_destroy(nes);
+
+	nes = console((rom_spec_t){1, 1, 0x00, 0x00}); // no battery: nothing is read or written
+	VA_TEST_INT_EQ(t, nes_load_save(nes, path), NES_OK);
+	VA_TEST_INT_EQ(t, nes_read(nes, 0x6000), 0);
+	nes_destroy(nes);
+	(void)remove(path);
+}
+
+static void
+test_save_path(va_test_t *t)
+{
+	char buf[16];
+	VA_TEST_TRUE(t, nes_save_path("a.nes", buf, sizeof buf));
+	VA_TEST_STR_EQ(t, buf, "a.nes.sav");
+	VA_TEST_FALSE(t, nes_save_path("0123456789abcdef", buf, sizeof buf));
+}
+
 int
 main(void)
 {
@@ -996,6 +1444,27 @@ main(void)
 		VA_TEST_CASE(test_ppu_frame_takes_29780_cycles),
 		VA_TEST_CASE(test_oam_dma_copies_a_page_and_stalls),
 		VA_TEST_CASE(test_controller_shift_order),
+		VA_TEST_CASE(test_apu_length_table),
+		VA_TEST_CASE(test_apu_frame_counter_raises_and_clears_its_irq),
+		VA_TEST_CASE(test_apu_five_step_mode_has_no_irq),
+		VA_TEST_CASE(test_apu_mixer_matches_the_nonlinear_formula),
+		VA_TEST_CASE(test_apu_sweep_mutes_and_negates_differently),
+		VA_TEST_CASE(test_apu_noise_sequence),
+		VA_TEST_CASE(test_apu_dmc_plays_a_sample_and_raises_its_irq),
+		VA_TEST_CASE(test_apu_irq_reaches_the_cpu),
+		VA_TEST_CASE(test_apu_makes_48k_samples),
+		VA_TEST_CASE(test_uxrom_switches_the_low_bank),
+		VA_TEST_CASE(test_cnrom_switches_chr),
+		VA_TEST_CASE(test_axrom_selects_32k_and_a_nametable),
+		VA_TEST_CASE(test_gxrom_selects_prg_and_chr),
+		VA_TEST_CASE(test_mmc1_serial_registers),
+		VA_TEST_CASE(test_mmc3_prg_banking),
+		VA_TEST_CASE(test_mmc3_chr_banking_and_inversion),
+		VA_TEST_CASE(test_mmc3_irq_counts_a12_edges),
+		VA_TEST_CASE(test_mmc3_irq_ignores_a12_glitches),
+		VA_TEST_CASE(test_mmc3_irq_reaches_the_cpu),
+		VA_TEST_CASE(test_battery_ram_round_trips_through_a_file),
+		VA_TEST_CASE(test_save_path),
 	};
 	return VA_TEST_RUN(cases);
 }

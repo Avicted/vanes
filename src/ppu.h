@@ -55,6 +55,7 @@ typedef struct nes_ppu_s
 	int scanline; // 0-239 visible, 240 post, 241-260 vblank, 261 pre-render
 	int dot;
 	uint64_t frame;
+	uint64_t dots; // PPU dots since power-on (boards time A12 edges with it)
 	bool odd;
 	bool frame_ready; // set when vblank starts; the frontend clears it
 	bool nmi;		  // an NMI edge for the console to hand to the CPU

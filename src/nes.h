@@ -3,6 +3,7 @@
 #ifndef NES_H
 #define NES_H
 
+#include "apu.h"
 #include "cart.h"
 #include "cpu.h"
 #include "mappers.h"
@@ -28,6 +29,7 @@ typedef struct nes_s
 	nes_cart_t cart;
 	nes_cpu_t cpu;
 	nes_ppu_t ppu;
+	nes_apu_t apu;
 	uint8_t ram[2048];
 	uint8_t pad[2];		  // the buttons held right now (the frontend writes this)
 	uint8_t pad_shift[2]; // what the program reads out of $4016 / $4017
@@ -47,7 +49,8 @@ nes_destroy(nes_t *nes);
 void
 nes_reset(nes_t *nes);
 
-// One CPU instruction (plus an OAM DMA it started), then the PPU catches up: 3 dots per CPU cycle.
+// One CPU instruction (plus an OAM DMA it started), then the APU (1 tick) and PPU (3 dots) catch up
+// for every CPU cycle it took, including cycles a DMC sample fetch stole.
 // Returns the CPU cycles taken.
 int
 nes_step(nes_t *nes);
@@ -62,10 +65,23 @@ nes_read(nes_t *nes, uint16_t addr);
 void
 nes_write(nes_t *nes, uint16_t addr, uint8_t value);
 
+// Battery-backed PRG-RAM. Load returns NES_OK and leaves the RAM alone when the board has no battery
+// or the file does not exist yet; a file of the wrong size is NES_ERR_SIZE. Save does nothing (NES_OK)
+// on a board without a battery.
+nes_err_t
+nes_load_save(nes_t *nes, const char *path);
+
+nes_err_t
+nes_write_save(const nes_t *nes, const char *path);
+
 // Reads a whole file into the vector (which the caller destroys with VA_VEC_DESTROY).
 typedef VA_VEC_T(uint8_t) nes_bytes_t;
 
 nes_err_t
 nes_read_file(const char *path, nes_bytes_t *out);
+
+// "<rom>.sav" into `out` (false if it does not fit).
+bool
+nes_save_path(const char *rom_path, char *out, size_t cap);
 
 #endif

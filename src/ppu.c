@@ -66,6 +66,10 @@ uint8_t
 nes_ppu_read(nes_ppu_t *p, uint16_t addr)
 {
 	addr &= 0x3FFFu;
+	if (addr < 0x3000u && p->cart->ops->ppu_bus != NULL)
+	{
+		p->cart->ops->ppu_bus(p->cart, addr, p->dots);
+	}
 	if (addr < 0x2000u)
 	{
 		return p->cart->ops->ppu_read(p->cart, addr);
@@ -81,6 +85,10 @@ void
 nes_ppu_write(nes_ppu_t *p, uint16_t addr, uint8_t value)
 {
 	addr &= 0x3FFFu;
+	if (addr < 0x3000u && p->cart->ops->ppu_bus != NULL)
+	{
+		p->cart->ops->ppu_bus(p->cart, addr, p->dots);
+	}
 	if (addr < 0x2000u)
 	{
 		p->cart->ops->ppu_write(p->cart, addr, value);
@@ -96,6 +104,18 @@ nes_ppu_write(nes_ppu_t *p, uint16_t addr, uint8_t value)
 }
 
 // ---- the registers ---------------------------------------------------------------------------
+
+// After the address register changes the PPU bus carries v (rendering off), which a board watching A12
+// sees as an access.
+static void
+notify_v(nes_ppu_t *p)
+{
+	const uint16_t addr = p->v & 0x3FFFu;
+	if (addr < 0x3000u && p->cart->ops->ppu_bus != NULL)
+	{
+		p->cart->ops->ppu_bus(p->cart, addr, p->dots);
+	}
+}
 
 uint8_t
 nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
@@ -129,6 +149,7 @@ nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 			p->read_buf = nes_ppu_read(p, addr);
 		}
 		p->v = (uint16_t)(p->v + ((p->ctrl & NES_CTRL_INC32) != 0 ? 32u : 1u));
+		notify_v(p);
 		break;
 	}
 	default:
@@ -182,12 +203,14 @@ nes_ppu_reg_write(nes_ppu_t *p, unsigned reg, uint8_t value)
 		{
 			p->t = (uint16_t)((p->t & 0xFF00u) | value);
 			p->v = p->t;
+			notify_v(p);
 		}
 		p->w = !p->w;
 		break;
 	case 7:
 		nes_ppu_write(p, p->v, value);
 		p->v = (uint16_t)(p->v + ((p->ctrl & NES_CTRL_INC32) != 0 ? 32u : 1u));
+		notify_v(p);
 		break;
 	default:
 		break; // $2002 is read-only
@@ -356,7 +379,15 @@ evaluate_sprites(nes_ppu_t *p, int line)
 		}
 		n++;
 	}
-	p->spr_count = (uint8_t)n;
+	const unsigned filled = n;
+	// The unused slots still fetch tile $FF, which is what keeps MMC3's A12 edge once per line.
+	for (; n < 8; n++)
+	{
+		const unsigned base = height == 8 ? ((p->ctrl & NES_CTRL_SPR_TABLE) != 0 ? 0x1000u : 0u) : 0x1000u;
+		(void)nes_ppu_read(p, (uint16_t)(base | 0x0FF0u));
+		(void)nes_ppu_read(p, (uint16_t)(base | 0x0FF8u));
+	}
+	p->spr_count = (uint8_t)filled;
 }
 
 // ---- one pixel -------------------------------------------------------------------------------
@@ -454,6 +485,7 @@ nes_ppu_reset(nes_ppu_t *p)
 void
 nes_ppu_tick(nes_ppu_t *p)
 {
+	p->dots++;
 	const int line = p->scanline;
 	const int dot = p->dot;
 	const bool rendering = (p->mask & RENDER_MASK) != 0;
@@ -495,14 +527,12 @@ nes_ppu_tick(nes_ppu_t *p)
 			else if (dot == 257)
 			{
 				p->v = (uint16_t)((p->v & ~V_HORIZONTAL) | (p->t & V_HORIZONTAL));
-				if (visible)
-				{
-					evaluate_sprites(p, line);
-				}
-				else
-				{
-					p->spr_count = 0; // nothing is drawn on line 0
-				}
+			}
+			else if (dot == 261)
+			{
+				// The pattern fetches start after four garbage nametable fetches; boards that watch A12
+				// see the rise here, not at dot 257.
+				evaluate_sprites(p, visible ? line : -1000); // nothing is drawn on line 0, but the fetches happen
 			}
 			else if (pre && dot >= 280 && dot <= 304)
 			{

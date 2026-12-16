@@ -16,6 +16,9 @@ typedef struct nes_mapper_ops_s
 	// The pattern tables, $0000-$1FFF on the PPU bus.
 	uint8_t (*ppu_read)(nes_cart_t *cart, uint16_t addr);
 	void (*ppu_write)(nes_cart_t *cart, uint16_t addr, uint8_t value);
+	// Optional: sees every PPU bus access below $3000 (pattern and nametable fetches) with the PPU
+	// dot it happened on. MMC3 counts rising edges of address line A12 from this.
+	void (*ppu_bus)(nes_cart_t *cart, uint16_t addr, uint64_t dot);
 } nes_mapper_ops_t;
 
 // A loaded cartridge: the parsed header plus private copies of the ROM, so the file buffer can go.
@@ -25,6 +28,7 @@ struct nes_cart_s
 	uint8_t *prg_ram;	 // header.prg_ram_size bytes
 	uint8_t *chr_ram;	 // header.chr_ram_size bytes
 	nes_mirror_t mirror; // starts as the header's; a board with mirroring control changes it
+	bool irq;			 // the board's IRQ line (level); the console copies it into cpu.irq
 	const nes_mapper_ops_t *ops;
 	void *state;
 };

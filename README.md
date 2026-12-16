@@ -5,10 +5,12 @@ An NES emulator in C11, built as a showcase for the single-header libraries in
 `third_party/va/` (see `third_party/va/VERSION` for the commit); `make vendor` refreshes them from
 `../va_c_libs`.
 
-Status: milestone 2 of 5. The cartridge loader (iNES and NES 2.0), NROM, a cycle-counted 6502 with the
+Status: milestones 1 to 4 of 5 are done; the last one (cycle-exact CPU/PPU timing and frontend polish) is
+planned in `docs/ROADMAP.md`. The cartridge loader (iNES and NES 2.0), NROM, a cycle-counted 6502 with the
 stable undocumented opcodes (`make nestest` passes), the PPU (backgrounds, sprites, scrolling, sprite-0
-hit, OAM DMA), the controllers and a raylib window work. NROM games play. There is no APU (no sound) yet,
-and only mapper 0.
+hit, OAM DMA), the controllers, the APU (pulse, triangle, noise, DMC, frame counter and IRQs, mixed and
+filtered to 48 kHz) and a raylib window with sound work. Mappers 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3 with its scanline IRQ),
+7 (AxROM) and 66 (GxROM) are implemented, and battery-backed PRG-RAM is saved to `<rom>.sav` on exit.
 
 The PPU runs a dot at a time but the CPU is stepped a whole instruction at a time, with the PPU catching
 up afterwards (3 dots per CPU cycle). That is enough for games; the cycle-exact `$2002`/NMI races that
@@ -32,6 +34,7 @@ Select, `R` = reset, `Esc` = quit.
 `vanes-headless ROM.nes` prints what the cartridge is. `--steps N` runs N instructions.
 `--frames N` runs N frames, prints a `va_hash` fingerprint of the last picture, and `--ppm out.ppm` also
 writes it. `--blargg` runs a test ROM that reports through `$6000` and prints its verdict.
+`--wav out.wav` (with `--frames`) writes the sound as a mono 48 kHz WAV.
 `--nestest nestest.log` runs the nestest ROM from `$C000` and compares registers and cycles with the
 reference log before every instruction (neither file is included; get them from the nestest
 distribution).
@@ -47,7 +50,7 @@ distribution).
 | `va_vec` | ROM file bytes. |
 | `va_string` | The nestest log parser. |
 | `va_test` | `tests/test_nes.c`. |
-| `va_dsp` | Planned: the APU output chain (milestone 3). |
+| `va_dsp` | The APU output chain: high-pass 37 Hz and 14 Hz, low-pass 14 kHz, clip and float to int16. |
 
 ## License
 

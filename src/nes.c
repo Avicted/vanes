@@ -17,6 +17,11 @@ nes_read(nes_t *nes, uint16_t addr)
 	{
 		nes->open_bus = nes_ppu_reg_read(&nes->ppu, addr & 7u);
 	}
+	else if (addr == 0x4015u)
+	{
+		// Bit 5 is open bus, and reading the status does not refresh the bus.
+		return (uint8_t)(nes_apu_read_status(&nes->apu) | (nes->open_bus & 0x20u));
+	}
 	else if (addr == 0x4016u || addr == 0x4017u)
 	{
 		const unsigned pad = addr & 1u;
@@ -36,7 +41,6 @@ nes_read(nes_t *nes, uint16_t addr)
 	{
 		nes->open_bus = nes->cart.ops->cpu_read(&nes->cart, addr, nes->open_bus);
 	}
-	// $4000-$4015 (the APU) arrives in milestone 3: it reads as open bus.
 	return nes->open_bus;
 }
 
@@ -51,6 +55,10 @@ nes_write(nes_t *nes, uint16_t addr, uint8_t value)
 	else if (addr < 0x4000u)
 	{
 		nes_ppu_reg_write(&nes->ppu, addr & 7u, value);
+	}
+	else if ((addr >= 0x4000u && addr <= 0x4013u) || addr == 0x4015u || addr == 0x4017u)
+	{
+		nes_apu_write(&nes->apu, addr, value);
 	}
 	else if (addr == 0x4014u)
 	{
@@ -111,6 +119,7 @@ nes_create(nes_t **out, const uint8_t *rom, size_t len)
 	}
 	nes->fingerprint = nes_header_fingerprint(&nes->cart.header);
 	nes_ppu_init(&nes->ppu, &nes->cart);
+	nes_apu_init(&nes->apu, NES_SAMPLE_RATE, bus_read, nes);
 
 	const nes_bus_t bus = {bus_read, bus_write, nes};
 	nes_cpu_power_on(&nes->cpu, bus);
@@ -133,6 +142,7 @@ nes_reset(nes_t *nes)
 {
 	nes_cpu_reset(&nes->cpu);
 	nes_ppu_reset(&nes->ppu);
+	nes_apu_reset(&nes->apu);
 }
 
 int
@@ -145,9 +155,25 @@ nes_step(nes_t *nes)
 		nes->cpu.cycles += nes->dma_stall;
 		nes->dma_stall = 0;
 	}
+	// The APU runs a cycle at a time; a DMC fetch steals CPU cycles that the APU and PPU then also see.
+	for (int left = cycles; left > 0; left--)
+	{
+		nes_apu_tick(&nes->apu);
+		if (nes->apu.dmc_stall != 0)
+		{
+			left += (int)nes->apu.dmc_stall;
+			cycles += (int)nes->apu.dmc_stall;
+			nes->cpu.cycles += nes->apu.dmc_stall;
+			nes->apu.dmc_stall = 0;
+		}
+	}
+	nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
 	for (int i = 0; i < cycles * 3; i++)
 	{
 		nes_ppu_tick(&nes->ppu);
+		// The cartridge may raise its IRQ in the middle of this batch of dots; the CPU samples it
+		// before the next instruction, so one copy per dot is enough and cheap.
+		nes->cpu.irq = (nes->cpu.irq & ~NES_IRQ_MAPPER) | (nes->cart.irq ? NES_IRQ_MAPPER : 0u);
 		if (nes->ppu.nmi)
 		{
 			nes->ppu.nmi = false;
@@ -194,4 +220,57 @@ nes_read_file(const char *path, nes_bytes_t *out)
 	const size_t got = size > 0 ? fread(out->data, 1, (size_t)size, f) : 0;
 	(void)fclose(f);
 	return got == (size_t)size ? NES_OK : NES_ERR_IO;
+}
+
+bool
+nes_save_path(const char *rom_path, char *out, size_t cap)
+{
+	const int n = snprintf(out, cap, "%s.sav", rom_path);
+	return n > 0 && (size_t)n < cap;
+}
+
+nes_err_t
+nes_load_save(nes_t *nes, const char *path)
+{
+	const size_t size = nes->cart.header.prg_ram_size;
+	if (!nes->cart.header.battery || size == 0)
+	{
+		return NES_OK;
+	}
+	nes_bytes_t bytes = VA_VEC_INIT;
+	nes_err_t err = nes_read_file(path, &bytes);
+	if (err == NES_OK)
+	{
+		if (bytes.len == size)
+		{
+			memcpy(nes->cart.prg_ram, bytes.data, size);
+		}
+		else
+		{
+			err = NES_ERR_SIZE;
+		}
+	}
+	else if (err == NES_ERR_IO)
+	{
+		err = NES_OK; // no save yet
+	}
+	VA_VEC_DESTROY(&bytes);
+	return err;
+}
+
+nes_err_t
+nes_write_save(const nes_t *nes, const char *path)
+{
+	const size_t size = nes->cart.header.prg_ram_size;
+	if (!nes->cart.header.battery || size == 0)
+	{
+		return NES_OK;
+	}
+	FILE *f = fopen(path, "wb");
+	if (f == NULL)
+	{
+		return NES_ERR_IO;
+	}
+	const size_t put = fwrite(nes->cart.prg_ram, 1, size, f);
+	return (fclose(f) == 0 && put == size) ? NES_OK : NES_ERR_IO;
 }

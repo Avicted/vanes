@@ -1,0 +1,82 @@
+# vanes roadmap
+
+Milestones 1 to 4 are done (CPU, cartridge, PPU, controllers, raylib window, APU and sound, mappers and saves). The README
+counts five milestones, so 3 to 5 are below. The test ROMs live in `/home/avic/projects/probe/nes-test-roms`.
+
+## Milestone 3: APU and sound (done)
+- `src/apu.c/.h`: two pulse channels (sweep, envelope, length counter), triangle, noise, DMC. Frame
+  counter at `$4017` (4-step and 5-step, with its IRQ). Registers `$4000-$4017`, status at `$4015`.
+- Clocked from `nes_step` once per CPU cycle (APU cycle is every 2nd). DMC sample fetches take CPU
+  cycles and raise the DMC IRQ. Wire `cpu.irq` bits (this is the first user of the IRQ line).
+- Mixing: the nonlinear mixer formula for the 5 channels, then the `va_dsp` output chain (resample
+  from ~1.79 MHz to 48 kHz, high-pass 37 Hz / 14 Hz and low-pass 14 kHz like the real console).
+- Frontend: raylib `AudioStream` with a ring buffer. Pacing moves from `SetTargetFPS(60)` to the audio
+  buffer fill level, so the 60.10 Hz NTSC rate is exact.
+- Core stays raylib-free: the APU writes `int16_t` samples into a buffer the frontend drains.
+- Tests: `apu_test`, `apu_mixer`, `blargg_apu_2005`, `dmc_tests`, `apu_reset` ROMs; unit tests for the
+  length table, the frame counter timing and the mixer. `--wav out.wav` in headless for listening.
+- Done when: the APU test ROMs pass and a game has correct sound.
+
+## Milestone 4: more mappers, saves (done)
+- Mapper interface already has CPU and PPU hooks and a mirroring mode. Add an IRQ hook and a
+  per-PPU-A12 notification for MMC3.
+- In order: UxROM (2), CNROM (3), AxROM (7), MMC1 (1), MMC3 (4, with its scanline IRQ), then GxROM (66)
+  and a few small ones as wanted. That covers most of the library.
+- Battery saves: write PRG-RAM to `<rom>.sav` on exit and load it on start (`header.battery`).
+- Tests: `ppu_read_buffer`, `ppu_vbl_nmi` (needs mapper 1), `MMC1_A12`, `mmc3_test_2`, `mmc3_irq_tests`.
+  Unit tests for banking and mirroring control with in-memory images.
+- Done when: the mapper test ROMs pass and a game from each of the mappers boots.
+
+## Milestone 5: accuracy and polish
+- Replace the instruction-then-catch-up loop with cycle-interleaved CPU and PPU/APU so reads and writes
+  land on the right PPU dot. This needs the CPU to call a `tick` on every bus access. It fixes
+  `vbl_clear_time`, `ppu_vbl_nmi`, `nmi_sync`, `cpu_interrupts_v2`, `oam_stress`, and sprite overflow's
+  diagonal bug.
+- CPU: dummy reads and writes (`cpu_dummy_reads/writes`), exact IRQ and NMI polling, branch timing.
+- PPU: exact `$2002` and NMI races, OAM read behaviour while rendering, `$2007` during rendering,
+  open bus decay, colour emphasis bits.
+- Frontend: fullscreen toggle, gamepad support, pause, screenshot, window title with ROM name, save states
+  (the whole machine lives in one arena, so a state is mostly a struct copy plus mapper state).
+- Optional: PAL timing, a `--ppm` regression suite that compares picture fingerprints, a CI target running
+  every test ROM that has a `$6000` verdict.
+- Done when: the instr, cpu, ppu and apu test sets in `probe/nes-test-roms` pass.
+
+## What's next
+Milestone 5 is the only one left. Suggested order, each step keeping `make test asan analyze format-check nestest` green:
+
+1. **Cycle-interleaved bus.** Give `nes_cpu_t` a `tick` callback (or have `nes_read`/`nes_write` advance the
+   machine) so the PPU runs 3 dots and the APU 1 cycle on every CPU bus access, and the DMC and OAM DMA
+   steal cycles at the point they happen. Drop the catch-up loop in `nes_step`. Re-check `make nestest`
+   and the cycle counts first; every later step depends on them.
+2. **CPU details.** Dummy reads and writes (`cpu_dummy_reads`, `cpu_dummy_writes`, which also fixes the
+   `ppu_read_buffer` failure `STA $2000,Y must issue a dummy read to $2007`), branch timing, and exact
+   IRQ/NMI polling (`cpu_interrupts_v2`, `branch_timing_tests`).
+3. **PPU races.** `$2002` read at the vblank dot, NMI suppression and timing (`ppu_vbl_nmi` 02, 05 to 08, 10;
+   `vbl_nmi_timing`, `nmi_sync`), odd-frame skip timing, `$2007` during rendering, OAM reads while rendering,
+   open bus decay, colour emphasis bits.
+4. **Mapper leftovers.** `mmc3_test_2/4-scanline_timing` should pass once step 1 lands. Also MMC1
+   back-to-back write filtering, PRG-RAM enable/protect bits, and the rev A MMC3 behaviour behind an option.
+5. **APU accuracy.** The real DMC DMA cost (3 to 4 cycles depending on alignment, plus the dummy reads:
+   `dmc_dma_during_read4`, `sprdma_and_dmc_dma`), the exact `$4017` write delay, and the on-screen-only
+   `blargg_apu_2005` and `dmc_tests` ROMs (a `--ppm` fingerprint would let those run unattended).
+6. **Frontend.** Fullscreen, gamepad, pause, screenshot, window title, save states.
+7. **Optional.** PAL timing, a CI target running every ROM with a `$6000` verdict, a licence for vanes.
+
+Known failing right now: `ppu_vbl_nmi` 02 and 04 to 08 and 10, `ppu_read_buffer`, `mmc3_test_2` 4 and 6,
+`apu_reset` (needs a reset button in headless), the interrupt and timing sets listed in milestone 5.
+
+## Order and notes
+- 3 and 4 are independent, so either can go first. 4 first gets more games running; 3 first makes them
+  playable with sound. 5 comes last because the rewrite touches everything.
+- After each milestone: `make test asan analyze format-check nestest` stay green, the README status and
+  library table are updated, and it is committed on its own.
+- No licence is chosen for vanes yet (the README says so). Decide before publishing.
+
+Milestone 3 notes: `apu_test` singles 1 to 8 pass. The 2005 blargg ROMs and `dmc_tests` report on screen only,
+and `apu_reset` and `apu_mixer` need a human (reset button, listening), so those are unchecked. DMC fetches steal a
+flat 4 cycles and the frame counter's $4017 delay is approximate; both belong to milestone 5.
+
+Milestone 4 notes: `mmc3_test_2` 1, 2, 3 and 5 pass (6 is the MMC3 rev A behaviour, which contradicts 5; rev B is
+implemented), `mmc3_irq_tests` 1 to 3 pass. Failing and left to milestone 5: `mmc3_test_2/4-scanline_timing` and
+`ppu_read_buffer` (they need cycle-interleaved CPU/PPU and dummy reads). Not done: MMC1 ignoring back-to-back writes,
+PRG-RAM enable/protect bits, and no real game of each mapper was available to boot (only the test ROMs).
