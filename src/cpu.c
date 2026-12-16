@@ -180,15 +180,40 @@ nes_mode_operand_bytes(nes_mode_t mode)
 
 // ---- bus and flag helpers ---------------------------------------------------------------------
 
+// One CPU cycle: count it and let the rest of the machine run it.
+static void
+cycle(nes_cpu_t *c)
+{
+	c->cycles++;
+	c->spent++;
+	if (c->bus.tick != NULL)
+	{
+		c->bus.tick(c->bus.ctx);
+	}
+}
+
+// Runs the cycles of an instruction that had no bus access of their own (internal work, page
+// crossings, taken branches) so the total matches `cycles`.
+static void
+finish(nes_cpu_t *c, int cycles)
+{
+	while (c->spent < (unsigned)cycles)
+	{
+		cycle(c);
+	}
+}
+
 static uint8_t
 rd(nes_cpu_t *c, uint16_t addr)
 {
+	cycle(c);
 	return c->bus.read(c->bus.ctx, addr);
 }
 
 static void
 wr(nes_cpu_t *c, uint16_t addr, uint8_t value)
 {
+	cycle(c);
 	c->bus.write(c->bus.ctx, addr, value);
 }
 
@@ -402,7 +427,7 @@ interrupt(nes_cpu_t *c, uint16_t vector)
 	push(c, (uint8_t)(va_bits_set64(c->p, NES_FLAG_U) & ~(1u << NES_FLAG_B)));
 	set_flag(c, NES_FLAG_I, true);
 	c->pc = rd16(c, vector);
-	c->cycles += 7;
+	finish(c, 7);
 	return 7;
 }
 
@@ -414,7 +439,9 @@ nes_cpu_reset(nes_cpu_t *c)
 	c->nmi = false;
 	c->irq = 0;
 	c->jammed = false;
-	c->pc = rd16(c, 0xFFFC);
+	// The reset sequence is not run through the bus tick: the PPU and APU have their own reset.
+	const uint8_t vec[2] = {c->bus.read(c->bus.ctx, 0xFFFC), c->bus.read(c->bus.ctx, 0xFFFD)};
+	c->pc = va_bits_load_le16(vec);
 	c->cycles += 7;
 }
 
@@ -446,9 +473,10 @@ branch(nes_cpu_t *c, bool taken, uint16_t target)
 int
 nes_cpu_step(nes_cpu_t *c)
 {
+	c->spent = 0;
 	if (c->jammed)
 	{
-		c->cycles += 2;
+		finish(c, 2);
 		return 2;
 	}
 	if (c->nmi)
@@ -544,7 +572,7 @@ nes_cpu_step(nes_cpu_t *c)
 			wr(c, ea, old); // the dummy write: some mapper registers see it
 			wr(c, ea, modify(c, op, old));
 		}
-		c->cycles += (uint64_t)cycles;
+		finish(c, cycles);
 		return cycles;
 	}
 
@@ -772,6 +800,6 @@ nes_cpu_step(nes_cpu_t *c)
 		break;
 	}
 
-	c->cycles += (uint64_t)cycles;
+	finish(c, cycles);
 	return cycles;
 }

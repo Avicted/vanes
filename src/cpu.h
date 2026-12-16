@@ -23,6 +23,9 @@ typedef struct nes_bus_s
 	uint8_t (*read)(void *ctx, uint16_t addr);
 	void (*write)(void *ctx, uint16_t addr, uint8_t value);
 	void *ctx;
+	// Optional: called once at the start of every CPU cycle, before that cycle's bus access, so the
+	// rest of the machine (PPU, APU, DMA) advances in step with the CPU. NULL for a bare CPU.
+	void (*tick)(void *ctx);
 } nes_bus_t;
 
 typedef struct nes_cpu_s
@@ -34,9 +37,10 @@ typedef struct nes_cpu_s
 	uint8_t sp;
 	uint8_t p;
 	uint64_t cycles;
-	bool nmi;	  // an NMI edge waiting to be taken
-	uint32_t irq; // one bit per asserted IRQ source (a level, not an edge)
-	bool jammed;  // executed a JAM opcode: only a reset recovers
+	unsigned spent; // cycles the current instruction has run so far (bus accesses plus padding)
+	bool nmi;		// an NMI edge waiting to be taken
+	uint32_t irq;	// one bit per asserted IRQ source (a level, not an edge)
+	bool jammed;	// executed a JAM opcode: only a reset recovers
 	nes_bus_t bus;
 } nes_cpu_t;
 
@@ -84,7 +88,8 @@ nes_cpu_power_on(nes_cpu_t *c, nes_bus_t bus);
 void
 nes_cpu_reset(nes_cpu_t *c);
 
-// Runs one instruction, or the interrupt entry sequence when one is pending. Returns the cycles used.
+// Runs one instruction, or the interrupt entry sequence when one is pending, calling bus.tick once per
+// cycle (bus accesses as they happen; internal cycles are padded at the end). Returns the cycles used.
 int
 nes_cpu_step(nes_cpu_t *c);
 
