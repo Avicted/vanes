@@ -69,6 +69,12 @@ valgrind:
 		echo "== valgrind: test_nes" && valgrind -q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
 		--error-exitcode=1 build/docker/test_nes | tail -1'
 
+## nestest: run nestest against its log; ROMS=dir holding nestest.nes and nestest.log (default: the probe collection)
+ROMS ?= /home/avic/projects/probe/nes-test-roms/other
+.PHONY: nestest
+nestest: build/gcc/vanes-headless
+	build/gcc/vanes-headless $(ROMS)/nestest.nes --nestest $(ROMS)/nestest.log
+
 ## analyze: gcc -fanalyzer and clang-tidy over src/ and tests/
 ANALYZE_SRCS := $(CORE) src/main_headless.c tests/test_nes.c
 .PHONY: analyze $(addprefix analyze-gcc-,$(ANALYZE_SRCS)) $(addprefix analyze-tidy-,$(ANALYZE_SRCS))

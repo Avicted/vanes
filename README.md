@@ -5,7 +5,7 @@ An NES emulator in C11, built as a showcase for the single-header libraries in
 `third_party/va/` (see `third_party/va/VERSION` for the commit); `make vendor` refreshes them from
 `../va_c_libs`.
 
-Status: milestone 1 of 5. The cartridge loader (iNES and NES 2.0), NROM and a cycle-counted 6502 with
+Status: milestone 1 of 5 (`make nestest` passes: all 8991 instructions match the reference log). The cartridge loader (iNES and NES 2.0), NROM and a cycle-counted 6502 with
 the stable undocumented opcodes work and are tested. There is no PPU, APU or window yet.
 
 ## Build
