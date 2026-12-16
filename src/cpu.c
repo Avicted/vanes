@@ -458,6 +458,8 @@ nes_cpu_power_on(nes_cpu_t *c, nes_bus_t bus)
 	nes_cpu_reset(c); // sp 0 - 3 = $FD, I set, P = $24
 }
 
+// A taken branch reads the next opcode and drops it, and one more byte from the wrong page when the
+// target is on another page.
 static int
 branch(nes_cpu_t *c, bool taken, uint16_t target)
 {
@@ -465,9 +467,25 @@ branch(nes_cpu_t *c, bool taken, uint16_t target)
 	{
 		return 0;
 	}
-	const int extra = ((c->pc ^ target) & 0xFF00u) != 0 ? 2 : 1;
+	(void)rd(c, c->pc);
+	const bool crossed = ((c->pc ^ target) & 0xFF00u) != 0;
+	if (crossed)
+	{
+		(void)rd(c, (uint16_t)((c->pc & 0xFF00u) | (target & 0xFFu)));
+	}
 	c->pc = target;
-	return extra;
+	return crossed ? 2 : 1;
+}
+
+// Indexed addressing computes the low byte first, so it reads the address with the old high byte. Loads
+// only do that when the index carried; stores and read-modify-write always do.
+static void
+dummy_indexed(nes_cpu_t *c, const nes_opinfo_t *info, uint16_t base, uint16_t ea, bool crossed)
+{
+	if (crossed || (info->flags & NES_OP_PAGE) == 0)
+	{
+		(void)rd(c, (uint16_t)((base & 0xFF00u) | (ea & 0xFFu)));
+	}
 }
 
 int
@@ -499,6 +517,10 @@ nes_cpu_step(nes_cpu_t *c)
 	{
 	case NES_MODE_IMP:
 	case NES_MODE_ACC:
+		if (info->op != OP_BRK)
+		{
+			(void)rd(c, c->pc); // the byte after the opcode is read and thrown away
+		}
 		break;
 	case NES_MODE_IMM:
 		ea = c->pc++;
@@ -507,11 +529,13 @@ nes_cpu_step(nes_cpu_t *c)
 		ea = fetch(c);
 		break;
 	case NES_MODE_ZPX:
-		ea = (uint8_t)(fetch(c) + c->x);
-		break;
 	case NES_MODE_ZPY:
-		ea = (uint8_t)(fetch(c) + c->y);
+	{
+		const uint8_t zp = fetch(c);
+		(void)rd(c, zp); // dummy read of the unindexed address
+		ea = (uint8_t)(zp + (info->mode == NES_MODE_ZPX ? c->x : c->y));
 		break;
+	}
 	case NES_MODE_ABS:
 		ea = fetch16(c);
 		break;
@@ -521,6 +545,7 @@ nes_cpu_step(nes_cpu_t *c)
 		const uint16_t base = fetch16(c);
 		ea = (uint16_t)(base + (info->mode == NES_MODE_ABX ? c->x : c->y));
 		crossed = ((base ^ ea) & 0xFF00u) != 0;
+		dummy_indexed(c, info, base, ea, crossed);
 		break;
 	}
 	case NES_MODE_IND:
@@ -533,7 +558,9 @@ nes_cpu_step(nes_cpu_t *c)
 	}
 	case NES_MODE_IZX:
 	{
-		const uint8_t zp = (uint8_t)(fetch(c) + c->x);
+		const uint8_t base = fetch(c);
+		(void)rd(c, base); // dummy read before the index is added
+		const uint8_t zp = (uint8_t)(base + c->x);
 		const uint8_t bytes[2] = {rd(c, zp), rd(c, (uint8_t)(zp + 1u))};
 		ea = va_bits_load_le16(bytes);
 		break;
@@ -545,6 +572,7 @@ nes_cpu_step(nes_cpu_t *c)
 		const uint16_t base = va_bits_load_le16(bytes);
 		ea = (uint16_t)(base + c->y);
 		crossed = ((base ^ ea) & 0xFF00u) != 0;
+		dummy_indexed(c, info, base, ea, crossed);
 		break;
 	}
 	case NES_MODE_REL:
