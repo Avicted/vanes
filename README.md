@@ -20,6 +20,9 @@ reads and writes land on the right dot. It does the dummy reads of indexed, impl
 interrupts a cycle before an instruction ends (CLI/SEI/PLP latency, NMI hijacking BRK and IRQ, branch and
 OAM DMA quirks), and passes `cpu_interrupts_v2`, `cpu_dummy_reads`, the branch timing ROMs, `instr_timing`
 `ppu_read_buffer` and all ten `ppu_vbl_nmi` ROMs (the `$2002`/NMI races at vblank, and the odd-frame skip).
+The PPU also passes `sprite_hit_tests` (all 11), `sprite_overflow_tests` (all 5, including the diagonal Y-byte bug),
+`oam_read`, `oam_stress` and `ppu_open_bus` (the register bus bits decay after about 600 ms). Colour emphasis is
+drawn, and a `$2007` access while rendering steps coarse X and Y like the hardware.
 
 ## Build
 

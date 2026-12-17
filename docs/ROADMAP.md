@@ -67,7 +67,7 @@ the common mappers (9, 10, 11, 34, 40, 69, 71, 79, 180, 206), MMC1 write filteri
 Mappers get a per-CPU-cycle `cpu_tick` hook (cycle IRQs of 40 and 69) and `state_size` (for save states: the
 blob is raw struct copies, so it only loads into the same build; the cart's `state` must stay pointer-free).
 Real games that boot and play headless: SMB3, SMB2 Lost Levels. Out of scope so far: MMC5, VRC2/4/6, the unstable
-opcodes, open bus decay (`ppu_open_bus` #3), MMC3 rev A, player 2 from a second gamepad.
+opcodes, MMC3 rev A, player 2 from a second gamepad.
 
 DMC DMA is now a request (`apu.dmc_request`) served on the bus: `dmc_dma` in `src/nes.c` halts the CPU at its next
 read cycle (a write makes it wait), repeats the CPU's read on the halt, dummy and alignment cycles (controllers see
@@ -98,7 +98,13 @@ Open:
   Our rows never alternate with the start parity (the reference's do, 527/528), so look at how the ROM's timed region
   and its start parity interact with our `$4014` write cycle (halt/alignment accounting) before touching the DMC rule.
 - `blargg_apu_2005` and `dmc_tests` report by screen or sound; `dmc_tests` cannot be checked headless.
-Next: the open ROM, then the PPU leftovers (`$2007` and OAM reads while rendering, open bus decay, emphasis bits).
+PPU leftovers are done: the background was drawn one pixel late (`sprite_hit_tests` 02 to 04 now pass), sprite overflow
+walks the evaluation (`scan_overflow`: 2 dots per sprite out of range, 8 in range, then the diagonal Y-byte search; the
+flag rises on its dot with no calibration offset, `sprite_overflow_tests` 1 to 5 pass), the register bus bits decay
+(`DECAY_DOTS` = 3.2M dots; `ppu_open_bus` passes), emphasis bits are kept per pixel in `fb` (bits 6-8) and applied in
+`nes_ppu_rgb`, and a `$2007` access while rendering bumps coarse X and Y. Not done: OAM reads while rendering (the
+ROMs pass without it), `power_up_palette` (varies by console).
+Next: the open `sprdma_and_dmc_dma` ROM, MMC3 rev A, then the unstable opcodes and a CI target.
 
 ## What's next
 Each step keeps `make test asan analyze format-check nestest` green.
@@ -108,8 +114,8 @@ in `src/nes.c` is the value blargg's ROMs agree on), CPU dummy reads, and interr
 (all five), `cpu_dummy_reads`, `cpu_dummy_writes_*`, `branch_timing_tests`, `instr_timing`, `ppu_read_buffer`,
 all of `ppu_vbl_nmi`, and `mmc3_test_2/4-scanline_timing` pass.
 
-3. **PPU races (mostly done).** All of `ppu_vbl_nmi` passes. Left: `$2007` during rendering, OAM reads while
-   rendering, open bus decay, colour emphasis bits.
+3. **PPU races (done).** All of `ppu_vbl_nmi`, `sprite_hit_tests`, `sprite_overflow_tests` and `ppu_open_bus` pass.
+   Only OAM reads while rendering are left, and no ROM needs them.
 4. **Mapper leftovers.** MMC1 back-to-back write filtering, PRG-RAM enable/protect bits, the rev A MMC3 behaviour
    behind an option (`mmc3_test_2/6-MMC3_alt`).
 5. **APU accuracy.** The real DMC DMA cost (3 to 4 cycles depending on alignment, plus the dummy reads:
