@@ -49,7 +49,8 @@ typedef struct nes_ppu_s
 	uint8_t read_buf;
 	uint8_t rb_delay; // dots until the buffer takes the byte a $2007 read fetched (0: none pending)
 	uint16_t rb_addr;
-	uint8_t latch; // what the bus returns when a register has nothing to say
+	uint8_t latch;		  // what the bus returns when a register has nothing to say; each bit decays to 0 on its own
+	uint64_t latch_at[8]; // the dot each bit of the latch was last refreshed with a 1
 	uint8_t oam[256];
 	uint8_t palette[32];
 	uint8_t vram[4096]; // two nametables; four only on four-screen boards
