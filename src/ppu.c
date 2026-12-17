@@ -119,9 +119,39 @@ notify_v(nes_ppu_t *p)
 
 #define RB_DELAY 4
 
+// A bit of the register bus that nothing refreshes with a 1 for about 600 ms (3.2 million dots) falls to 0.
+#define DECAY_DOTS 3200000u
+
+// The bits in `mask` take the value's bits; the ones set are stamped as fresh.
+static void
+refresh(nes_ppu_t *p, uint8_t value, uint8_t mask)
+{
+	p->latch = (uint8_t)((p->latch & ~mask) | (value & mask));
+	for (unsigned bit = 0; bit < 8; bit++)
+	{
+		if (((value & mask) >> bit & 1u) != 0)
+		{
+			p->latch_at[bit] = p->dots;
+		}
+	}
+}
+
+static void
+decay(nes_ppu_t *p)
+{
+	for (unsigned bit = 0; bit < 8; bit++)
+	{
+		if ((p->latch >> bit & 1u) != 0 && p->dots - p->latch_at[bit] > DECAY_DOTS)
+		{
+			p->latch &= (uint8_t)~(1u << bit);
+		}
+	}
+}
+
 uint8_t
 nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 {
+	decay(p);
 	switch (reg & 7u)
 	{
 	case 2:
@@ -133,16 +163,13 @@ nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 		{
 			p->nmi_cancel = true; // sees the flag, but the NMI is suppressed
 		}
-		p->latch = (uint8_t)((p->status & 0xE0u) | (p->latch & 0x1Fu));
+		refresh(p, p->status, 0xE0u);
 		p->status &= (uint8_t)~NES_STATUS_VBLANK;
 		p->w = false;
 		break;
 	case 4:
-		p->latch = p->oam[p->oam_addr];
-		if ((p->oam_addr & 3u) == 2u)
-		{
-			p->latch &= 0xE3u; // attribute bits 2-4 do not exist
-		}
+		refresh(p, (p->oam_addr & 3u) == 2u ? (uint8_t)(p->oam[p->oam_addr] & 0xE3u) : p->oam[p->oam_addr], 0xFFu);
+		// (attribute bits 2-4 do not exist, they read 0)
 		break;
 	case 7:
 	{
@@ -150,7 +177,7 @@ nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 		if (addr >= 0x3F00u)
 		{
 			// Palette reads are not buffered; the buffer fills from the nametable underneath.
-			p->latch = (uint8_t)((p->latch & 0xC0u) | nes_ppu_read(p, addr));
+			refresh(p, nes_ppu_read(p, addr), 0x3Fu);
 			p->read_buf = nes_ppu_read(p, (uint16_t)(addr - 0x1000u));
 			p->rb_delay = 0;
 		}
@@ -158,7 +185,7 @@ nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 		{
 			// The fetch lands a few dots after the read: a second read right behind it sees the old buffer, and
 			// its own fetch replaces the first one.
-			p->latch = p->read_buf;
+			refresh(p, p->read_buf, 0xFFu);
 			p->rb_addr = addr;
 			p->rb_delay = RB_DELAY;
 		}
@@ -175,7 +202,7 @@ nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 void
 nes_ppu_reg_write(nes_ppu_t *p, unsigned reg, uint8_t value)
 {
-	p->latch = value;
+	refresh(p, value, 0xFFu);
 	switch (reg & 7u)
 	{
 	case 0:
