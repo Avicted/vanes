@@ -12,12 +12,20 @@ $(OUT)/tiles.chr: assets/chr/tiles.txt tools/chr.py
 	@mkdir -p $(OUT)
 	python3 tools/chr.py $< $@
 
-$(OUT)/%.o: src/%.s $(OUT)/tiles.chr
+$(OUT)/rooms.inc: assets/rooms.txt tools/rooms.py
 	@mkdir -p $(OUT)
-	$(CA65) -g -o $@ $<
+	python3 tools/rooms.py $< $@
+
+$(OUT)/music.inc: assets/music.txt tools/music.py
+	@mkdir -p $(OUT)
+	python3 tools/music.py $< $@
+
+$(OUT)/%.o: src/%.s $(wildcard src/inc/*.s) $(OUT)/tiles.chr $(OUT)/rooms.inc $(OUT)/music.inc
+	@mkdir -p $(OUT)
+	$(CA65) -g -I $(OUT) -o $@ $<
 
 $(OUT)/emberwatch.nes: $(OBJS) cfg/mmc3.cfg
-	$(LD65) -C cfg/mmc3.cfg -m $(OUT)/emberwatch.map -o $@ $(OBJS)
+	$(LD65) -C cfg/mmc3.cfg -Ln $(OUT)/labels.txt -m $(OUT)/emberwatch.map -o $@ $(OBJS)
 
 clean:
 	rm -rf $(OUT)

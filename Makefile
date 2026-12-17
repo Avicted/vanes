@@ -62,12 +62,7 @@ play: game window
 ## game-test: build the game and run it headless with scripted input; fails if the picture does not change
 .PHONY: game-test
 game-test: game headless
-	@mkdir -p build/game-test
-	@build/gcc/vanes-headless build/game/emberwatch.nes --frames 60 --ppm build/game-test/idle.ppm | grep picture > build/game-test/idle.txt
-	@build/gcc/vanes-headless build/game/emberwatch.nes --frames 60 --press 10:RD --ppm build/game-test/moved.ppm | grep picture > build/game-test/moved.txt
-	@cat build/game-test/idle.txt build/game-test/moved.txt
-	@! cmp -s build/game-test/idle.txt build/game-test/moved.txt || { echo "FAIL: pressing the d-pad changed nothing"; exit 1; }
-	@echo "ok: screenshots in build/game-test/"
+	@game/test.sh build/game/emberwatch.nes build/game/labels.txt build/gcc/vanes-headless build/game-test
 
 ## headless: build build/gcc/vanes-headless (no window, no raylib)
 .PHONY: headless

@@ -11,7 +11,7 @@ static void
 usage(void)
 {
 	fprintf(stderr, "usage: vanes-headless ROM.nes [--steps N] [--frames N [--ppm out.ppm]] [--blargg] "
-					"[--wav out.wav] [--press FRAME:BUTTONS,...] "
+					"[--wav out.wav] [--press FRAME:BUTTONS,...] [--poke FRAME:ADDR=VAL,...] [--peek ADDR,...] "
 					"[--nestest nestest.log]\n");
 }
 
@@ -24,6 +24,51 @@ typedef struct press_s
 	long frame;
 	uint8_t buttons;
 } press_t;
+
+// --poke 100:0x6c=5,200:0x70=1 writes CPU memory at the start of a frame; --peek 0x6c,0x70 prints CPU memory
+// after the run. Both take hexadecimal addresses and values. They exist for scripted game tests.
+#define MAX_POKES 64
+
+typedef struct poke_s
+{
+	long frame;
+	uint16_t addr;
+	uint8_t value;
+} poke_t;
+
+static size_t
+parse_pokes(const char *spec, poke_t *out)
+{
+	size_t n = 0;
+	while (*spec != '\0' && n < MAX_POKES)
+	{
+		char *end = NULL;
+		const long frame = strtol(spec, &end, 10);
+		if (end == spec || *end != ':')
+		{
+			return (size_t)-1;
+		}
+		spec = end + 1;
+		const unsigned long addr = strtoul(spec, &end, 16);
+		if (end == spec || *end != '=')
+		{
+			return (size_t)-1;
+		}
+		spec = end + 1;
+		const unsigned long value = strtoul(spec, &end, 16);
+		if (end == spec || addr > 0xFFFF || value > 0xFF)
+		{
+			return (size_t)-1;
+		}
+		out[n++] = (poke_t){frame, (uint16_t)addr, (uint8_t)value};
+		spec = end;
+		if (*spec == ',')
+		{
+			spec++;
+		}
+	}
+	return *spec == '\0' ? n : (size_t)-1;
+}
 
 static size_t
 parse_presses(const char *spec, press_t *out)
@@ -350,6 +395,9 @@ main(int argc, char **argv)
 	bool blargg = false;
 	press_t presses[MAX_PRESSES];
 	size_t press_count = 0;
+	poke_t pokes[MAX_POKES];
+	size_t poke_count = 0;
+	const char *peek = NULL;
 	for (int i = 1; i < argc; i++)
 	{
 		if (strcmp(argv[i], "--steps") == 0 && i + 1 < argc)
@@ -376,6 +424,19 @@ main(int argc, char **argv)
 				fprintf(stderr, "bad --press (expected FRAME:BUTTONS,...)\n");
 				return 2;
 			}
+		}
+		else if (strcmp(argv[i], "--poke") == 0 && i + 1 < argc)
+		{
+			poke_count = parse_pokes(argv[++i], pokes);
+			if (poke_count == (size_t)-1)
+			{
+				fprintf(stderr, "bad --poke (expected FRAME:ADDR=VAL,... in hex)\n");
+				return 2;
+			}
+		}
+		else if (strcmp(argv[i], "--peek") == 0 && i + 1 < argc)
+		{
+			peek = argv[++i];
 		}
 		else if (strcmp(argv[i], "--blargg") == 0)
 		{
@@ -452,6 +513,13 @@ main(int argc, char **argv)
 			{
 				nes->pad[0] = presses[next_press++].buttons;
 			}
+			for (size_t k = 0; k < poke_count; k++)
+			{
+				if (pokes[k].frame == i)
+				{
+					nes_write(nes, pokes[k].addr, pokes[k].value);
+				}
+			}
 			nes_run_frame(nes);
 			if (wav.f != NULL)
 			{
@@ -467,6 +535,17 @@ main(int argc, char **argv)
 		printf("after %ld frames: picture %016llX\n", frames,
 			   (unsigned long long)va_hash_fnv1a64(nes->ppu.fb, sizeof nes->ppu.fb));
 		print_regs(stdout, nes);
+		for (const char *p = peek; p != NULL && *p != '\0';)
+		{
+			char *end = NULL;
+			const unsigned long addr = strtoul(p, &end, 16);
+			if (end == p || addr > 0xFFFF)
+			{
+				break;
+			}
+			printf("peek %04lX = %02X\n", addr, nes_read(nes, (uint16_t)addr));
+			p = (*end == ',') ? end + 1 : end;
+		}
 		if (ppm_path != NULL && !write_ppm(&nes->ppu, ppm_path))
 		{
 			fprintf(stderr, "cannot write %s\n", ppm_path);

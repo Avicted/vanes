@@ -1,30 +1,6 @@
-; Emberwatch: milestone 0 skeleton. MMC3 init, NMI loop, a hero sprite moved with the d-pad.
+; Emberwatch: an action-RPG for the NES (MMC3). The game logic lives in inc/.
 .setcpu "6502"
-
-PPUCTRL   = $2000
-PPUMASK   = $2001
-PPUSTATUS = $2002
-OAMADDR   = $2003
-PPUSCROLL = $2005
-PPUADDR   = $2006
-PPUDATA   = $2007
-OAMDMA    = $4014
-JOY1      = $4016
-
-MMC3_SELECT  = $8000
-MMC3_DATA    = $8001
-MMC3_MIRROR  = $A000
-MMC3_RAMPROT = $A001
-MMC3_IRQOFF  = $E000
-
-BTN_A      = $80
-BTN_B      = $40
-BTN_SELECT = $20
-BTN_START  = $10
-BTN_UP     = $08
-BTN_DOWN   = $04
-BTN_LEFT   = $02
-BTN_RIGHT  = $01
+.include "inc/defs.s"
 
 .segment "HEADER"
 	.byte "NES", $1A
@@ -34,16 +10,9 @@ BTN_RIGHT  = $01
 	.byte $00           ; mapper high nibble
 	.res 8, 0
 
-.segment "ZEROPAGE"
-nmi_ready: .res 1
-pad:       .res 1
-hero_x:    .res 1
-hero_y:    .res 1
-
-.segment "OAM"
-oam: .res 256
-
 .segment "CODE"
+
+.include "inc/sound.s"
 
 .proc reset
 	sei
@@ -60,7 +29,6 @@ oam: .res 256
 	bit PPUSTATUS
 :	bit PPUSTATUS
 	bpl :-
-	; clear RAM
 	lda #0
 	tax
 :	sta $0000,x
@@ -72,7 +40,6 @@ oam: .res 256
 	sta $0700,x
 	inx
 	bne :-
-	; hide all sprites
 	lda #$FF
 :	sta oam,x
 	inx
@@ -80,8 +47,8 @@ oam: .res 256
 :	bit PPUSTATUS
 	bpl :-
 
-	; MMC3: horizontal mirroring, PRG-RAM on, CHR 1 KiB banks identity, PRG banks 0 and 1
-	lda #1
+	; MMC3: vertical mirroring (nametable 1 holds the full-screen pages), PRG-RAM on, identity CHR banks
+	lda #0
 	sta MMC3_MIRROR
 	lda #$80
 	sta MMC3_RAMPROT
@@ -93,25 +60,41 @@ oam: .res 256
 	cpx #8
 	bne :-
 
+	lda #$A7
+	sta rng
+	jsr sound_init
 	jsr load_palette
-	jsr draw_background
-
-	lda #120
-	sta hero_x
-	sta hero_y
-	bit PPUSTATUS
 	lda #0
-	sta PPUSCROLL
-	sta PPUSCROLL
-	lda #%10001000      ; NMI on, background at $0000, sprites at $1000
-	sta PPUCTRL
-	lda #%00011110
-	sta PPUMASK
+	sta tmp
+	jsr title_screen
 
 main_loop:
 	jsr read_pad
-	jsr move_hero
-	jsr build_oam
+	inc frame
+	jsr sound_update
+	lda state
+	cmp #ST_PLAY
+	bne :+
+	jsr play_frame
+	jmp wait
+:	cmp #ST_DIALOG
+	bne :+
+	jsr dialog_frame
+	jmp wait
+:	cmp #ST_TITLE
+	bne :+
+	jsr title_frame
+	jmp wait
+:	cmp #ST_STATUS
+	bne :+
+	jsr status_frame
+	jmp wait
+:	cmp #ST_OVER
+	bne :+
+	jsr over_frame
+	jmp wait
+:	jsr win_frame
+wait:
 	inc nmi_ready
 :	lda nmi_ready
 	bne :-
@@ -135,122 +118,30 @@ chr_banks: .byte 0, 2, 4, 5, 6, 7, 0, 1   ; R0..R5 CHR, R6/R7 PRG
 	rts
 .endproc
 
-; First nametable: grass with a tree border, all attributes palette 0.
-.proc draw_background
-	bit PPUSTATUS
-	lda #$20
-	sta PPUADDR
-	lda #$00
-	sta PPUADDR
-	ldy #0
-row:
-	ldx #0
-col:
-	lda #1
-	cpy #0
-	beq tree
-	cpy #29
-	beq tree
-	cpx #0
-	beq tree
-	cpx #31
-	bne put
-tree:
-	lda #2
-put:
-	sta PPUDATA
-	inx
-	cpx #32
-	bne col
-	iny
-	cpy #30
-	bne row
-	ldx #64
+.proc play_frame
+	jsr hero_update
+	lda state
+	cmp #ST_PLAY
+	bne out
+	jsr ents_update
+	lda state
+	cmp #ST_PLAY
+	bne out
+	jsr render
+	lda hud_redo
+	beq out
 	lda #0
-:	sta PPUDATA
-	dex
-	bne :-
-	rts
-.endproc
-
-.proc read_pad
-	lda #1
-	sta JOY1
-	sta pad
-	lsr a
-	sta JOY1
-:	lda JOY1
-	lsr a
-	rol pad
-	bcc :-
-	rts
-.endproc
-
-.proc move_hero
-	lda pad
-	and #BTN_RIGHT
-	beq :+
-	lda hero_x
-	cmp #224
-	bcs :+
-	inc hero_x
-:	lda pad
-	and #BTN_LEFT
-	beq :+
-	lda hero_x
-	cmp #9
-	bcc :+
-	dec hero_x
-:	lda pad
-	and #BTN_DOWN
-	beq :+
-	lda hero_y
-	cmp #208
-	bcs :+
-	inc hero_y
-:	lda pad
-	and #BTN_UP
-	beq :+
-	lda hero_y
-	cmp #9
-	bcc :+
-	dec hero_y
-:	rts
-.endproc
-
-; 2x2 metasprite from sprite-table tiles 0..3, palette 0.
-.proc build_oam
-	lda hero_y
-	sta oam+0
-	sta oam+4
-	clc
-	adc #8
-	sta oam+8
-	sta oam+12
-	lda #0
-	sta oam+1
-	lda #1
-	sta oam+5
-	lda #2
-	sta oam+9
-	lda #3
-	sta oam+13
-	lda #0
-	sta oam+2
-	sta oam+6
-	sta oam+10
-	sta oam+14
-	lda hero_x
-	sta oam+3
-	sta oam+11
-	clc
-	adc #8
-	sta oam+7
-	sta oam+15
-	rts
+	sta hud_redo
+	jsr build_hud
+	jmp commit_hud
+out:	rts
 .endproc
 
 .proc nmi
+	pha
+	txa
+	pha
+	tya
 	pha
 	lda nmi_ready
 	beq done
@@ -258,11 +149,51 @@ put:
 	sta OAMADDR
 	lda #>oam
 	sta OAMDMA
+	lda hud_dirty
+	beq novq_hud
+	bit PPUSTATUS
+	lda #$23
+	sta PPUADDR
+	lda #$80
+	sta PPUADDR
+	ldx #0
+:	lda hud_buf,x
+	sta PPUDATA
+	inx
+	cpx #64
+	bne :-
+	lda #0
+	sta hud_dirty
+novq_hud:
+	ldx vq_n
+	beq noq
+	ldy #0
+:	lda vq_buf,y
+	sta PPUADDR         ; latch is clear: the HUD copy and every patch write whole addresses
+	lda vq_buf+1,y
+	sta PPUADDR
+	lda vq_buf+2,y
+	sta PPUDATA
+	iny
+	iny
+	iny
+	dex
+	bne :-
+	lda #0
+	sta vq_n
+noq:
 	lda #0
 	sta PPUSCROLL
 	sta PPUSCROLL
+	lda ppuctrl_v
+	sta PPUCTRL
+	lda #0
 	sta nmi_ready
 done:
+	pla
+	tay
+	pla
+	tax
 	pla
 	rti
 .endproc
@@ -271,10 +202,28 @@ done:
 	rti
 .endproc
 
+.include "inc/util.s"
+.include "inc/world.s"
+.include "inc/hero.s"
+.include "inc/ents.s"
+.include "inc/npc.s"
+.include "inc/screens.s"
+
 .segment "RODATA"
+; Metatiles: 0 grass, 1 tree, 2 water, 3 path, 4 wall, 5 crypt floor, 6 crypt brick, 7 door, 8 locked door
+mt_tl:    .byte 1, 2, 3, 4, 5, 6, 7,  8, 12
+mt_tr:    .byte 1, 2, 3, 4, 5, 6, 7,  9, 13
+mt_bl:    .byte 1, 2, 3, 4, 5, 6, 7, 10, 14
+mt_br:    .byte 1, 2, 3, 4, 5, 6, 7, 11, 15
+mt_pal:   .byte 0, 0, 1, 2, 3, 3, 3,  2,  2
+mt_solid: .byte 0, 1, 1, 0, 1, 0, 1,  0,  1
+
+.include "rooms.inc"
+.include "music.inc"
+
 palette:
-	.byte $0F, $1A, $2A, $07,  $0F, $00, $10, $30,  $0F, $00, $10, $30,  $0F, $00, $10, $30
-	.byte $0F, $27, $16, $07,  $0F, $00, $10, $30,  $0F, $00, $10, $30,  $0F, $00, $10, $30
+	.byte $0F, $1A, $2A, $07,  $0F, $21, $11, $31,  $0F, $17, $27, $37,  $0F, $00, $10, $30
+	.byte $0F, $27, $16, $07,  $0F, $2A, $1A, $0A,  $0F, $25, $14, $03,  $0F, $00, $10, $30
 
 .segment "VECTORS"
 	.word nmi, reset, irq

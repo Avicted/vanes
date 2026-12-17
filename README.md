@@ -54,9 +54,18 @@ writes it. `--blargg` runs a test ROM that reports through `$6000` and prints it
 `--press 300:S,310:,600:RA` (with `--frames`) holds buttons from a frame on (`A B E`=select `S`=start `U D L R`),
 which gets real games past their title screens; `tests/run_games.sh OUTDIR ROM...` uses it to boot a pile of
 ROMs and write a picture of each.
+`--poke 25:6c=5,40:70=1` (with `--frames`) writes CPU memory at the start of a frame and `--peek 6c,70` prints memory
+after the run (hexadecimal); `game/test.sh` uses both to script and check the bundled game.
 `--nestest nestest.log` runs the nestest ROM from `$C000` and compares registers and cycles with the
 reference log before every instruction (neither file is included; get them from the nestest
 distribution).
+
+## Emberwatch
+
+`game/` holds Emberwatch, an original action-RPG for the NES (ca65, MMC3): an outpost, the Thornwood, a crypt and a
+boss. `make game` builds `build/game/emberwatch.nes` (needs ca65/ld65), `make play` opens it, `make game-test` runs the
+scripted checks, and the menu gets a "Play Emberwatch" entry once the ROM exists. See `game/ROADMAP.md` for controls,
+status and what is untested.
 
 ## Which library does what
 
