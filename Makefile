@@ -5,6 +5,7 @@ MAKEFLAGS += -j$(JOBS) --output-sync=target
 
 VA_C_LIBS ?= ../va_c_libs
 
+# Keep compile_flags.txt (clangd) in sync with WARN and CFLAGS below.
 WARN   := -Wall -Wextra -Werror -Wpedantic -Wshadow -Wformat=2 -Wundef -Wcast-qual \
           -Wstrict-prototypes -Wmissing-prototypes -Wdouble-promotion
 CFLAGS := -std=c11 -g -O2 $(WARN) -D_DEFAULT_SOURCE -Isrc -Ithird_party/va
