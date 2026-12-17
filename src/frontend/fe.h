@@ -45,6 +45,7 @@ typedef struct settings_s
 	bool crt;				// CRT shader
 	bool crt_curve;			// curved glass in the CRT shader
 	bool smooth;			// bilinear instead of nearest-neighbour
+	bool intro;				// the boot intro at start-up
 	char palette[PATH_CAP]; // a .pal file; empty is the built-in palette
 	int volume;				// 0..10
 	bool mute;
@@ -160,6 +161,10 @@ video_close(void);
 bool
 video_set_palette(const char *path);
 
+// Uploads an RGBA picture to the texture (the intro draws its own).
+void
+video_upload(const uint8_t *rgba, Texture2D tex);
+
 // Converts the PPU's palette indices to the RGBA buffer and uploads it.
 void
 update_picture(const nes_t *nes, uint8_t *rgba, Texture2D tex);
@@ -185,6 +190,10 @@ audio_feed(nes_t *nes);
 // Samples waiting in the buffer, and how many were missing when the sound card asked (the F3 overlay).
 void
 audio_stats(unsigned *fill, unsigned *underruns);
+
+// Queues raw samples (the intro chime) for playback.
+void
+audio_play(const int16_t *samples, size_t n);
 
 // Throws the console's pending samples away (fast-forward, rewind).
 void
@@ -253,6 +262,18 @@ rewind_push(rewind_t *rw, const nes_t *nes);
 // Goes back one step; false when there is nothing older.
 bool
 rewind_pop(rewind_t *rw, nes_t *nes);
+
+// intro.c: the boot logo, drawn at NES resolution and shown through the same picture path as a game.
+typedef struct intro_s
+{
+	int frame;
+} intro_t;
+
+#define INTRO_FRAMES 200
+
+// Draws frame `intro->frame` into the RGBA picture and queues that frame's share of the chime; false once over.
+bool
+intro_step(intro_t *intro, uint8_t *rgba);
 
 // menu.c: the overlay.
 typedef struct menu_s menu_t;

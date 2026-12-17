@@ -183,6 +183,23 @@ present_idle(pace_t *p, double frame_start)
 	}
 }
 
+// Any key, click or pad button: the intro is over.
+static bool
+intro_skip_requested(void)
+{
+	bool skip = false;
+	while (GetKeyPressed() != 0)
+	{
+		skip = true;
+	}
+	skip = skip || IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
+	for (int b = GAMEPAD_BUTTON_LEFT_FACE_UP; b <= GAMEPAD_BUTTON_RIGHT_THUMB; b++)
+	{
+		skip = skip || input_pad_pressed(b);
+	}
+	return skip;
+}
+
 // What the emulation is doing, top right; the frame rate only when asked for (F3).
 static void
 draw_status(const app_t *app, const pace_t *pace, bool ff, bool rewinding, double fps)
@@ -305,6 +322,8 @@ main(int argc, char **argv)
 	}
 
 	pace_t pace = {.vsync = true};
+	intro_t intro = {0};
+	bool intro_on = app.cfg.intro && !app.quit;
 	bool ff = false;
 	bool rewinding = false;
 	double fps = 60.0;
@@ -324,6 +343,34 @@ main(int argc, char **argv)
 			{
 				menu_close(menu, &app);
 			}
+			intro_on = false;
+		}
+
+		if (intro_on)
+		{
+			// The picture is held for the vblanks between console frames, like a game's.
+			bool shown = true;
+			if (intro_skip_requested())
+			{
+				shown = false;
+			}
+			else if (pace_emulate(&pace))
+			{
+				shown = intro_step(&intro, rgba);
+				if (shown)
+				{
+					video_upload(rgba, tex);
+				}
+			}
+			BeginDrawing();
+			ClearBackground(BLACK);
+			if (shown)
+			{
+				draw_picture(tex, &app.cfg);
+			}
+			pace_end_frame(&pace);
+			intro_on = shown;
+			continue;
 		}
 
 		if (was_open)

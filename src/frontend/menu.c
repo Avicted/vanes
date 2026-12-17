@@ -54,6 +54,7 @@ typedef enum
 	IT_CROP_LR,
 	IT_CRT,
 	IT_CRT_CURVE,
+	IT_INTRO,
 	IT_SMOOTH,
 	IT_PALETTE,
 	IT_PAL_BUILTIN,
@@ -398,6 +399,7 @@ build_items(menu_t *m, const app_t *app)
 		add(m, IT_CRT, 0, "CRT shader: < %s >", on_off(cfg->crt));
 		add(m, IT_CRT_CURVE, 0, "CRT curved glass: < %s >", on_off(cfg->crt_curve));
 		add(m, IT_SMOOTH, 0, "Smooth filter: < %s >", on_off(cfg->smooth));
+		add(m, IT_INTRO, 0, "Boot intro: < %s >", on_off(cfg->intro));
 		add(m, IT_PALETTE, 0, "Palette: %s", cfg->palette[0] != '\0' ? path_base(cfg->palette) : "built-in");
 		add(m, IT_BACK, 0, "Back");
 		break;
@@ -692,6 +694,10 @@ activate(menu_t *m, app_t *app, const item_t *it, int dir)
 		break;
 	case IT_CRT_CURVE:
 		cfg->crt_curve = !cfg->crt_curve;
+		app->cfg_dirty = true;
+		break;
+	case IT_INTRO:
+		cfg->intro = !cfg->intro;
 		app->cfg_dirty = true;
 		break;
 	case IT_SMOOTH:

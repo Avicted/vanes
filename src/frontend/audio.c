@@ -148,6 +148,27 @@ audio_feed(nes_t *nes)
 }
 
 void
+audio_play(const int16_t *samples, size_t n)
+{
+	if (!au.ready)
+	{
+		return;
+	}
+	unsigned head = atomic_load_explicit(&au.head, memory_order_relaxed);
+	const unsigned tail = atomic_load_explicit(&au.tail, memory_order_acquire);
+	const unsigned fill = head - tail;
+	for (unsigned i = fill; i < RING_TARGET && fill < RING_PRIME; i++)
+	{
+		ring_put(0, &head);
+	}
+	for (size_t i = 0; i < n; i++)
+	{
+		ring_put(samples[i], &head);
+	}
+	atomic_store_explicit(&au.head, head, memory_order_release);
+}
+
+void
 audio_stats(unsigned *fill, unsigned *underruns)
 {
 	*fill = atomic_load(&au.head) - atomic_load(&au.tail);

@@ -25,6 +25,7 @@ config_defaults(settings_t *cfg)
 	cfg->scale_mode = SCALE_INTEGER;
 	cfg->crop_tb = true;
 	cfg->crt_curve = true;
+	cfg->intro = true;
 	cfg->volume = 10;
 	cfg->ff_speed = 4;
 	cfg->rewind = true;
@@ -152,6 +153,10 @@ apply_line(settings_t *cfg, const char *key, const char *value)
 	{
 		cfg->crt_curve = as_bool(value);
 	}
+	else if (strcmp(key, "intro") == 0)
+	{
+		cfg->intro = as_bool(value);
+	}
 	else if (strcmp(key, "smooth") == 0)
 	{
 		cfg->smooth = as_bool(value);
@@ -246,6 +251,7 @@ config_save(const settings_t *cfg)
 	fprintf(f, "# vanes settings\n");
 	fprintf(f, "scale_mode = %d\npar87 = %d\ncrop_tb = %d\ncrop_lr = %d\ncrt = %d\ncrt_curve = %d\nsmooth = %d\n",
 			cfg->scale_mode, cfg->par87, cfg->crop_tb, cfg->crop_lr, cfg->crt, cfg->crt_curve, cfg->smooth);
+	fprintf(f, "intro = %d\n", cfg->intro);
 	fprintf(f, "palette = %s\nvolume = %d\nmute = %d\nff_speed = %d\nrewind = %d\n", cfg->palette, cfg->volume,
 			cfg->mute, cfg->ff_speed, cfg->rewind);
 	fprintf(f, "last_dir = %s\nshots_dir = %s\n", cfg->last_dir, cfg->shots_dir);

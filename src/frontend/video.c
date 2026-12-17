@@ -198,6 +198,13 @@ video_set_palette(const char *path)
 }
 
 void
+video_upload(const uint8_t *rgba, Texture2D tex)
+{
+	UpdateTexture(tex, rgba);
+	glow_dirty = true;
+}
+
+void
 update_picture(const nes_t *nes, uint8_t *rgba, Texture2D tex)
 {
 	for (size_t i = 0; i < sizeof nes->ppu.fb / sizeof nes->ppu.fb[0]; i++)
@@ -208,8 +215,7 @@ update_picture(const nes_t *nes, uint8_t *rgba, Texture2D tex)
 		rgba[i * 4 + 2] = (uint8_t)rgb;
 		rgba[i * 4 + 3] = 255;
 	}
-	UpdateTexture(tex, rgba);
-	glow_dirty = true;
+	video_upload(rgba, tex);
 }
 
 // Blurs the picture across, then down, into glow_b.
