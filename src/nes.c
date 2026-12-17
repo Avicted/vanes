@@ -112,32 +112,71 @@ take_back_nmi(nes_t *nes)
 	}
 }
 
-// $4014: copies a page into OAM. A halt cycle (and one more to line up with a read cycle when the
-// write landed on an odd cycle), then 256 read/write pairs.
+// One cycle of OAM DMA. A DMC request that is already pending counts the cycle toward its own halt and dummy
+// cycles (`dmc_wait` of them), whatever the cycle is; one that rises during it starts counting at the next.
+static void
+dma_cycle(nes_t *nes, unsigned *dmc_wait)
+{
+	const bool pending = nes->apu.dmc_request;
+	if (pending && *dmc_wait > 0)
+	{
+		(*dmc_wait)--;
+	}
+	stolen_cycle(nes);
+	if (!pending && nes->apu.dmc_request)
+	{
+		*dmc_wait = 2;
+	}
+}
+
+// $4014: copies a page into OAM. A halt cycle (and one more to line up with a read cycle when the write landed
+// on an odd cycle), then read (get) and write (put) cycles. A DMC fetch that has served its halt and dummy
+// cycles (any DMA cycle counts) takes the next get slot; the copy then idles one put cycle to line up again.
 static void
 oam_dma(nes_t *nes, uint8_t value)
 {
 	const uint16_t page = (uint16_t)(value << 8);
 	const bool nmi_before = nes->cpu.nmi;
 	const uint32_t irq_before = nes->cpu.irq;
-	stolen_cycle(nes);
+	unsigned dmc_wait = nes->apu.dmc_request ? 2u : 0u;
+	dma_cycle(nes, &dmc_wait);
 	if ((nes->cpu.cycles & 1u) != 0) // the next cycle must be a read cycle (even)
 	{
-		stolen_cycle(nes);
+		dma_cycle(nes, &dmc_wait);
 	}
-	for (unsigned i = 0; i < 256; i++)
+	unsigned i = 0;
+	bool held = false;
+	uint8_t byte = 0;
+	while (i < 256 || held || nes->apu.dmc_request)
 	{
-		if (nes->apu.dmc_request)
+		if ((nes->cpu.cycles & 1u) == 0) // a get cycle
 		{
-			// The DMC takes this get slot, and the copy needs an alignment cycle to get back on a get.
-			nes_apu_dmc_complete(&nes->apu);
-			stolen_cycle(nes);
-			stolen_cycle(nes);
+			if (nes->apu.dmc_request && dmc_wait == 0)
+			{
+				nes_apu_dmc_complete(&nes->apu);
+				dma_cycle(nes, &dmc_wait);
+			}
+			else if (i < 256 && !held)
+			{
+				dma_cycle(nes, &dmc_wait);
+				byte = nes_read(nes, (uint16_t)(page + i));
+				held = true;
+			}
+			else
+			{
+				dma_cycle(nes, &dmc_wait);
+			}
 		}
-		stolen_cycle(nes);
-		const uint8_t byte = nes_read(nes, (uint16_t)(page + i));
-		stolen_cycle(nes);
-		nes->ppu.oam[(uint8_t)(nes->ppu.oam_addr + i)] = byte;
+		else
+		{
+			dma_cycle(nes, &dmc_wait);
+			if (held)
+			{
+				nes->ppu.oam[(uint8_t)(nes->ppu.oam_addr + i)] = byte;
+				held = false;
+				i++;
+			}
+		}
 	}
 	// The CPU does not poll while halted: what rose meanwhile is not seen until the instruction after
 	// the one the DMA interrupted has run.
