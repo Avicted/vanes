@@ -2,14 +2,15 @@
 // never sees raylib. With no argument it waits for a .nes file (the O key, or dropped on the window).
 #include "fe.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
 #define SCALE		 3
-#define AUDIO_CHUNK	 1024 // samples handed to raylib at a time
-#define NTSC_FRAME_S (1.0 / 60.0988)
+#define NTSC_HZ		 60.0988
+#define NTSC_FRAME_S (1.0 / NTSC_HZ)
 
 static void
 set_title(const app_t *app)
@@ -59,37 +60,84 @@ dropped_rom(char *out, size_t cap)
 	UnloadDroppedFiles(list);
 }
 
-static void
-drop_audio(nes_t *nes)
+// How the emulation is paced. The picture sets the pace, the sound follows it (see audio.c).
+//  - Locked: vsync works and the monitor's refresh rate is (nearly) a whole multiple n of the NES's 60.10 Hz
+//    (60, 120, 180, 240 ...): one console frame every n-th vblank, so every frame is shown for exactly the same
+//    time, with no tearing and no judder.
+//  - Timer: anything else (75 or 144 Hz, or no working vsync): a frame whenever its 1/60.10 s deadline has
+//    passed, sleeping until then if the swap does not wait.
+typedef struct pace_s
 {
-	int16_t chunk[AUDIO_CHUNK];
-	while (nes_apu_drain(&nes->apu, chunk, AUDIO_CHUNK) != 0)
+	double hz;	  // the monitor's refresh rate
+	double hz_at; // when it was last read
+	double swap;  // moving average of the time EndDrawing spends waiting: long when vsync works
+	int swaps;
+	int n; // vblanks per console frame
+	int vblank;
+	bool vsync; // EndDrawing really waits for the vblank
+	bool locked;
+	double deadline; // timer mode: when the next frame is due
+} pace_t;
+
+static void
+pace_refresh(pace_t *p)
+{
+	const double now = GetTime();
+	if (p->hz <= 0 || now - p->hz_at >= 1.0)
 	{
+		p->hz_at = now;
+		p->hz = GetMonitorRefreshRate(GetCurrentMonitor());
+		p->hz = p->hz > 0 ? p->hz : 60.0;
+	}
+	p->n = (int)(p->hz / NTSC_HZ + 0.5);
+	p->n = p->n < 1 ? 1 : p->n;
+	p->locked = p->vsync && fabs(p->hz / p->n / NTSC_HZ - 1.0) < 0.015;
+}
+
+// Ends the frame, and learns from how long that took whether vsync is on.
+static void
+pace_end_frame(pace_t *p)
+{
+	const double t0 = GetTime();
+	EndDrawing();
+	p->swap = p->swaps == 0 ? GetTime() - t0 : p->swap * 0.9 + (GetTime() - t0) * 0.1;
+	if (p->swaps < 30)
+	{
+		p->swaps++;
+	}
+	else
+	{
+		p->vsync = p->swap > 0.25 / p->hz;
 	}
 }
 
-// The sound card is the clock: the next frame is only emulated once it has drained the backlog, so the
-// speed is the exact NTSC 60.10 Hz and the picture follows the sound.
-static void
-audio_pace(nes_t *nes, AudioStream stream)
+// True when this pass of the loop should run a console frame.
+static bool
+pace_emulate(pace_t *p)
 {
-	for (;;)
+	pace_refresh(p);
+	if (p->locked)
 	{
-		if (IsAudioStreamProcessed(stream) && nes_apu_available(&nes->apu) >= AUDIO_CHUNK)
-		{
-			int16_t chunk[AUDIO_CHUNK];
-			(void)nes_apu_drain(&nes->apu, chunk, AUDIO_CHUNK);
-			UpdateAudioStream(stream, chunk, AUDIO_CHUNK);
-		}
-		if (nes_apu_available(&nes->apu) < 2 * AUDIO_CHUNK)
-		{
-			return;
-		}
-		WaitTime(0.001);
+		return p->vblank++ % p->n == 0;
 	}
+	const double now = GetTime();
+	if (p->deadline == 0 || now - p->deadline > 0.1)
+	{
+		p->deadline = now;
+	}
+	if (now < p->deadline - 0.0005)
+	{
+		if (p->vsync)
+		{
+			return false;
+		}
+		WaitTime(p->deadline - now);
+	}
+	p->deadline += NTSC_FRAME_S;
+	return true;
 }
 
-// Waits out the rest of a 60.1 Hz frame that started at `start`.
+// Waits out the rest of a 60.1 Hz frame that started at `start` (the menu, when vsync is not doing it).
 static void
 wait_frame(double start)
 {
@@ -157,9 +205,9 @@ screenshot_path(const app_t *app, char *out, size_t cap)
 
 // What the emulation is doing, top right; the frame rate only when asked for (F3).
 static void
-draw_status(const app_t *app, bool ff, bool rewinding, double fps)
+draw_status(const app_t *app, const pace_t *pace, bool ff, bool rewinding, double fps)
 {
-	char text[64];
+	char text[128];
 	text[0] = '\0';
 	if (app->paused)
 	{
@@ -175,15 +223,31 @@ draw_status(const app_t *app, bool ff, bool rewinding, double fps)
 	}
 	if (app->show_fps)
 	{
-		char fpsText[32];
-		snprintf(fpsText, sizeof fpsText, "%s%.0f fps %.0f%%", text[0] != '\0' ? "  " : "", fps, fps * 100.0 / 60.0988);
-		strncat(text, fpsText, sizeof text - strlen(text) - 1);
+		char more[64];
+		if (pace->locked)
+		{
+			snprintf(more, sizeof more, "%s%.0f fps   %.0f Hz vsync %d:1", text[0] != '\0' ? "   " : "", fps, pace->hz,
+					 pace->n);
+		}
+		else
+		{
+			snprintf(more, sizeof more, "%s%.0f fps   %.0f Hz timer", text[0] != '\0' ? "   " : "", fps, pace->hz);
+		}
+		strncat(text, more, sizeof text - strlen(text) - 1);
+		unsigned fill;
+		unsigned under;
+		audio_stats(&fill, &under);
+		snprintf(more, sizeof more, "   snd %u / %u", fill, under);
+		strncat(text, more, sizeof text - strlen(text) - 1);
 	}
 	if (text[0] != '\0')
 	{
-		const int w = MeasureText(text, 20);
-		DrawRectangle(GetScreenWidth() - w - 24, 8, w + 16, 32, Fade(BLACK, 0.7f));
-		DrawText(text, GetScreenWidth() - w - 16, 14, 20, RAYWHITE);
+		const int px = ui_px();
+		const int w = ui_measure(text, px, true);
+		const int margin = px / 2;
+		const int pad = px / 2;
+		ui_panel(GetScreenWidth() - w - 2 * pad - margin, margin, w + 2 * pad, px + pad + px / 4, UI_PANEL);
+		ui_text(text, GetScreenWidth() - w - pad - margin, margin + pad / 2 + px / 8, px, UI_ACCENT, true);
 	}
 }
 
@@ -191,15 +255,33 @@ static void
 draw_splash(const app_t *app)
 {
 	const int h = GetScreenHeight();
-	draw_centered("vanes", 40, h / 2 - 90, RAYWHITE);
-	draw_centered("press O or drop a .nes file on this window", 20, h / 2 - 40, GRAY);
-	draw_centered("Esc: menu", 20, h / 2 - 15, GRAY);
-	for (int i = 0; i < app->cfg.recent_count && i < 9; i++)
+	const int w = GetScreenWidth();
+	const int px = ui_px();
+	int y = h / 2 - px * 5;
+	draw_centered("vanes", px * 3, y, UI_TEXT, true);
+	y += px * 3 + px;
+	draw_centered("Press O or drop a .nes file on this window", px, y, UI_DIM, false);
+	y += px * 3 / 2;
+	draw_centered("Esc opens the menu", px, y, UI_FAINT, false);
+	y += px * 2;
+	const int shown = app->cfg.recent_count < 9 ? app->cfg.recent_count : 9;
+	if (shown == 0)
 	{
-		char line[PATH_CAP];
+		return;
+	}
+	const int row = px * 3 / 2;
+	const int card_w = w * 3 / 5 < px * 20 ? px * 20 : w * 3 / 5;
+	ui_panel((w - card_w) / 2, y, card_w, shown * row + px, UI_PANEL);
+	for (int i = 0; i < shown; i++)
+	{
 		const char *slash = strrchr(app->cfg.recent[i], '/');
-		snprintf(line, sizeof line, "%d  %s", i + 1, slash != NULL ? slash + 1 : app->cfg.recent[i]);
-		draw_centered(line, 20, h / 2 + 20 + i * 24, LIGHTGRAY);
+		char line[PATH_CAP];
+		snprintf(line, sizeof line, "%s", slash != NULL ? slash + 1 : app->cfg.recent[i]);
+		const int ty = y + px / 2 + i * row + px / 8;
+		char key[4];
+		snprintf(key, sizeof key, "%d", i + 1);
+		ui_text(key, (w - card_w) / 2 + px, ty, px, UI_ACCENT, true);
+		ui_text(line, (w - card_w) / 2 + px * 3, ty, px, UI_TEXT, false);
 	}
 }
 
@@ -215,22 +297,13 @@ main(int argc, char **argv)
 	static app_t app;
 	config_load(&app.cfg);
 
-	SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+	SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
 	InitWindow(NES_SCREEN_W * SCALE, NES_SCREEN_H * SCALE, "vanes");
 	SetWindowMinSize(NES_SCREEN_W, NES_SCREEN_H);
 	SetExitKey(KEY_NULL); // Esc opens the menu
 
-	InitAudioDevice();
-	const bool have_audio = IsAudioDeviceReady();
-	AudioStream stream = {0};
-	if (have_audio)
-	{
-		SetAudioStreamBufferSizeDefault(AUDIO_CHUNK);
-		stream = LoadAudioStream(NES_SAMPLE_RATE, 16, 1);
-		PlayAudioStream(stream);
-		SetMasterVolume(app.cfg.mute ? 0.0f : (float)app.cfg.volume / 10.0f);
-	}
-	else
+	const bool have_audio = audio_init(&app.cfg);
+	if (!have_audio)
 	{
 		fprintf(stderr, "no audio device: running without sound\n");
 	}
@@ -253,6 +326,7 @@ main(int argc, char **argv)
 		app.quit = true;
 	}
 
+	pace_t pace = {.vsync = true};
 	bool ff = false;
 	bool rewinding = false;
 	double fps = 60.0;
@@ -298,8 +372,12 @@ main(int argc, char **argv)
 			}
 			menu_draw(menu, &app);
 			draw_toast(&app.toast);
-			EndDrawing();
-			wait_frame(frame_start);
+			pace_end_frame(&pace);
+			pace_refresh(&pace);
+			if (!pace.vsync)
+			{
+				wait_frame(frame_start);
+			}
 			continue;
 		}
 
@@ -332,8 +410,12 @@ main(int argc, char **argv)
 			ClearBackground(BLACK);
 			draw_splash(&app);
 			draw_toast(&app.toast);
-			EndDrawing();
-			wait_frame(frame_start);
+			pace_end_frame(&pace);
+			pace_refresh(&pace);
+			if (!pace.vsync)
+			{
+				wait_frame(frame_start);
+			}
 			continue;
 		}
 
@@ -380,12 +462,15 @@ main(int argc, char **argv)
 			 (IsKeyDown(KEY_TAB) || any_pad_down(GAMEPAD_BUTTON_RIGHT_TRIGGER_1) ||
 			  any_pad_down(GAMEPAD_BUTTON_RIGHT_TRIGGER_2));
 
+		const bool tick = pace_emulate(&pace); // also what sleeps, when nothing else is waiting for the vblank
 		if (rewinding)
 		{
-			(void)rewind_pop(&app.rewind, nes);
-			drop_audio(nes);
+			if (tick && rewind_pop(&app.rewind, nes))
+			{
+				audio_discard(nes);
+			}
 		}
-		else if (!app.paused)
+		else if (!app.paused && tick)
 		{
 			const int frames = ff ? app.cfg.ff_speed : 1;
 			for (int i = 0; i < frames; i++)
@@ -396,7 +481,11 @@ main(int argc, char **argv)
 			}
 			if (ff)
 			{
-				drop_audio(nes);
+				audio_discard(nes);
+			}
+			else
+			{
+				audio_feed(nes);
 			}
 		}
 		update_picture(nes, rgba, tex);
@@ -410,9 +499,9 @@ main(int argc, char **argv)
 		BeginDrawing();
 		ClearBackground(BLACK);
 		draw_picture(tex, &app.cfg);
-		draw_status(&app, ff, rewinding, fps);
+		draw_status(&app, &pace, ff, rewinding, fps);
 		draw_toast(&app.toast);
-		EndDrawing();
+		pace_end_frame(&pace);
 
 		if (IsKeyPressed(KEY_F12))
 		{
@@ -420,19 +509,6 @@ main(int argc, char **argv)
 			char shot[PATH_CAP + 300];
 			screenshot_path(&app, shot, sizeof shot);
 			toast_show(&app.toast, ExportImage(image, shot) ? "screenshot saved" : "cannot save screenshot");
-		}
-		if (app.paused || rewinding || ff)
-		{
-			wait_frame(frame_start); // no sound to follow (or none worth following)
-		}
-		else if (have_audio)
-		{
-			audio_pace(nes, stream);
-		}
-		else
-		{
-			drop_audio(nes);
-			wait_frame(frame_start);
 		}
 	}
 
@@ -443,11 +519,7 @@ main(int argc, char **argv)
 		config_save(&app.cfg);
 	}
 	menu_destroy(menu);
-	if (have_audio)
-	{
-		UnloadAudioStream(stream);
-	}
-	CloseAudioDevice();
+	audio_close();
 	video_close();
 	UnloadTexture(tex);
 	CloseWindow();

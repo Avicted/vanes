@@ -74,9 +74,17 @@ valgrind:
 .PHONY: window
 window: build/gcc/vanes
 
-build/gcc/vanes: $(FRONTEND) $(wildcard src/frontend/*.h) $(CORE) $(HEADERS)
+FRONTEND := $(wildcard src/frontend/*.c)
+
+# The UI font is compiled into the binary as a C array.
+FONT_HEADER := build/gen/inter_fonts.h
+$(FONT_HEADER): third_party/fonts/Inter-Medium.ttf third_party/fonts/Inter-SemiBold.ttf
 	@mkdir -p $(@D)
-	gcc $(CFLAGS) -Isrc/frontend $(FRONTEND) $(CORE) -o $@ -lm $$(pkg-config --cflags --libs raylib)
+	cd third_party/fonts && xxd -i Inter-Medium.ttf > ../../$@ && xxd -i Inter-SemiBold.ttf >> ../../$@
+
+build/gcc/vanes: $(FRONTEND) $(wildcard src/frontend/*.h) $(CORE) $(HEADERS) $(FONT_HEADER)
+	@mkdir -p $(@D)
+	gcc $(CFLAGS) -Isrc/frontend -Ibuild/gen $(FRONTEND) $(CORE) -o $@ -lm $$(pkg-config --cflags --libs raylib)
 
 ## nestest: run nestest against its log; ROMS=dir holding nestest.nes and nestest.log (default: the probe collection)
 ROMS ?= /home/avic/projects/probe/nes-test-roms/other
@@ -85,16 +93,15 @@ nestest: build/gcc/vanes-headless
 	build/gcc/vanes-headless $(ROMS)/nestest.nes --nestest $(ROMS)/nestest.log
 
 ## analyze: gcc -fanalyzer and clang-tidy over src/ and tests/
-FRONTEND := $(wildcard src/frontend/*.c)
 ANALYZE_SRCS := $(CORE) $(FRONTEND) src/main_headless.c tests/test_nes.c
 .PHONY: analyze $(addprefix analyze-gcc-,$(ANALYZE_SRCS)) $(addprefix analyze-tidy-,$(ANALYZE_SRCS))
-analyze: $(addprefix analyze-gcc-,$(ANALYZE_SRCS)) $(addprefix analyze-tidy-,$(ANALYZE_SRCS))
+analyze: $(FONT_HEADER) $(addprefix analyze-gcc-,$(ANALYZE_SRCS)) $(addprefix analyze-tidy-,$(ANALYZE_SRCS))
 $(addprefix analyze-gcc-,$(ANALYZE_SRCS)): analyze-gcc-%:
 	@echo "analyze: gcc -fanalyzer $*"
-	@gcc $(CFLAGS) -Isrc/frontend -fanalyzer -c -o /dev/null $*
+	@gcc $(CFLAGS) -Isrc/frontend -Ibuild/gen -fanalyzer -c -o /dev/null $*
 $(addprefix analyze-tidy-,$(ANALYZE_SRCS)): analyze-tidy-%:
 	@echo "analyze: clang-tidy $*"
-	@clang-tidy --quiet $* -- $(CFLAGS) -Isrc/frontend
+	@clang-tidy --quiet $* -- $(CFLAGS) -Isrc/frontend -Ibuild/gen
 
 ## format: clang-format the first-party sources in place
 .PHONY: format
