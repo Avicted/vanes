@@ -74,7 +74,8 @@ typedef struct nes_ppu_s
 	uint16_t sh_at_lo;
 	uint16_t sh_at_hi;
 
-	uint8_t spr_count; // sprites found for the next line
+	uint16_t overflow_dot; // the dot on this line when the overflow flag rises (0: not this line)
+	uint8_t spr_count;	   // sprites found for the next line
 	bool spr0_on_line;
 	uint8_t spr_x[8];
 	uint8_t spr_attr[8];

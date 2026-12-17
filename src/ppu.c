@@ -349,6 +349,45 @@ reverse_bits(uint8_t b)
 	return r;
 }
 
+// The sprite evaluation of dots 65-256 as far as the overflow flag goes: a sprite out of range costs 2 dots, one in
+// range 8 (it is copied). With eight found the PPU keeps looking for a ninth, but it also steps the byte it reads
+// as Y along with the sprite number (the hardware's diagonal bug). Records the dot the flag rises on.
+static bool
+in_range(int line, uint8_t y, int height)
+{
+	const int row = line - (int)y;
+	return row >= 0 && row < height;
+}
+
+static void
+scan_overflow(nes_ppu_t *p, int line)
+{
+	const int height = (p->ctrl & NES_CTRL_SPR16) != 0 ? 16 : 8;
+	int dot = 65;
+	unsigned found = 0;
+	unsigned m = 0;
+	p->overflow_dot = 0;
+	for (unsigned n = 0; n < 64; n++)
+	{
+		if (found < 8)
+		{
+			const bool hit = in_range(line, p->oam[n * 4u], height);
+			found += hit ? 1u : 0u;
+			dot += hit ? 8 : 2;
+		}
+		else
+		{
+			if (in_range(line, p->oam[n * 4u + m], height))
+			{
+				p->overflow_dot = (uint16_t)dot;
+				return;
+			}
+			m = (m + 1u) & 3u;
+			dot += 2;
+		}
+	}
+}
+
 // Finds the sprites that cover line `line` and fetches their patterns. (The real chip does this
 // over dots 1-320 of the line before; doing it in one go at dot 257 gives the same picture.)
 static void
@@ -551,6 +590,15 @@ nes_ppu_tick(nes_ppu_t *p)
 			else if (dot == 337)
 			{
 				reload_shifters(p);
+			}
+			if (dot == 65 && visible)
+			{
+				scan_overflow(p, line);
+			}
+			if (p->overflow_dot != 0 && dot == p->overflow_dot)
+			{
+				p->status |= NES_STATUS_OVERFLOW;
+				p->overflow_dot = 0;
 			}
 			if (dot == 256)
 			{
