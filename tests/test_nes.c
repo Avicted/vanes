@@ -883,8 +883,16 @@ test_ppu_data_port_is_buffered(va_test_t *t)
 	nes_write(nes, 0x2007, 0x11);
 	nes_write(nes, 0x2007, 0x22);
 	set_vram_addr(nes, 0x2000);
-	(void)nes_read(nes, 0x2007);					// the first read returns the stale buffer
+	(void)nes_read(nes, 0x2007); // the first read returns the stale buffer
+	for (unsigned i = 0; i < 6; i++)
+	{
+		nes_ppu_tick(&nes->ppu); // the fetch lands a few dots later
+	}
 	VA_TEST_INT_EQ(t, nes_read(nes, 0x2007), 0x11); // and fills it with the next byte
+	for (unsigned i = 0; i < 6; i++)
+	{
+		nes_ppu_tick(&nes->ppu);
+	}
 	VA_TEST_INT_EQ(t, nes_read(nes, 0x2007), 0x22);
 
 	nes_write(nes, 0x2000, 0x04); // +32 per access
