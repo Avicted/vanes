@@ -100,7 +100,15 @@ typedef struct nes_apu_s
 	int fc_delay;		 // cycles until a $4017 write restarts the sequence (0: none)
 	bool fc_delay_mode5; // the pending write selected 5-step mode
 	bool odd;			 // the pulse and noise timers run on every second CPU cycle
-	uint32_t irq;		 // NES_IRQ_* bits asserted right now
+	// A write to a length halt flag or length reload (pulse 1, pulse 2, triangle, noise) takes effect after the next
+	// cycle's length clock. A reload of a non-zero length counter in the cycle that clocks it is ignored
+	// (`len_clocked` bits).
+	bool halt_pending[4];
+	bool halt_value[4];
+	bool reload_pending[4];
+	uint8_t reload_value[4];
+	uint8_t len_clocked;
+	uint32_t irq; // NES_IRQ_* bits asserted right now
 
 	// The DMC reads sample bytes through this. An empty buffer raises `dmc_request`; the machine halts the CPU,
 	// reads the byte (`nes_apu_dmc_complete`) and counts the cycles that costs.
