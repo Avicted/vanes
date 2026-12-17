@@ -1,0 +1,7 @@
+# Vendored single-header libs: opened on their own, their static functions look unused.
+If:
+  PathMatch: third_party/.*
+Diagnostics:
+  Suppress: [unused-function]
+  UnusedIncludes: None
+  MissingIncludes: None

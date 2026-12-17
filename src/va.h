@@ -8,6 +8,7 @@
 #define VA_MAP_ARENA
 #define VA_BITS_ARENA
 
+// IWYU pragma: begin_exports
 #include "va_arena.h"
 #include "va_bits.h"
 #include "va_dsp.h"
@@ -15,5 +16,6 @@
 #include "va_map.h"
 #include "va_string.h"
 #include "va_vec.h"
+// IWYU pragma: end_exports
 
 #endif
