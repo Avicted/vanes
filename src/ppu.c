@@ -117,6 +117,8 @@ notify_v(nes_ppu_t *p)
 	}
 }
 
+#define RB_DELAY 4
+
 uint8_t
 nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 {
@@ -150,11 +152,15 @@ nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 			// Palette reads are not buffered; the buffer fills from the nametable underneath.
 			p->latch = (uint8_t)((p->latch & 0xC0u) | nes_ppu_read(p, addr));
 			p->read_buf = nes_ppu_read(p, (uint16_t)(addr - 0x1000u));
+			p->rb_delay = 0;
 		}
 		else
 		{
+			// The fetch lands a few dots after the read: a second read right behind it sees the old buffer, and
+			// its own fetch replaces the first one.
 			p->latch = p->read_buf;
-			p->read_buf = nes_ppu_read(p, addr);
+			p->rb_addr = addr;
+			p->rb_delay = RB_DELAY;
 		}
 		p->v = (uint16_t)(p->v + ((p->ctrl & NES_CTRL_INC32) != 0 ? 32u : 1u));
 		notify_v(p);
@@ -504,6 +510,14 @@ void
 nes_ppu_tick(nes_ppu_t *p)
 {
 	p->dots++;
+	if (p->rb_delay != 0)
+	{
+		p->rb_delay--;
+		if (p->rb_delay == 0)
+		{
+			p->read_buf = nes_ppu_read(p, p->rb_addr);
+		}
+	}
 	const int line = p->scanline;
 	const int dot = p->dot;
 	const bool rendering = (p->mask & RENDER_MASK) != 0;

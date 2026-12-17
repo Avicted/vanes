@@ -47,6 +47,8 @@ typedef struct nes_ppu_s
 	uint8_t x;
 	bool w;
 	uint8_t read_buf;
+	uint8_t rb_delay; // dots until the buffer takes the byte a $2007 read fetched (0: none pending)
+	uint16_t rb_addr;
 	uint8_t latch; // what the bus returns when a register has nothing to say
 	uint8_t oam[256];
 	uint8_t palette[32];
