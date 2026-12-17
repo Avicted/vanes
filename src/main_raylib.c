@@ -242,9 +242,9 @@ draw_centered(const char *text, int size, int y, Color color)
 static void
 update_picture(const nes_t *nes, uint8_t *rgba, Texture2D tex)
 {
-	for (size_t i = 0; i < sizeof nes->ppu.fb; i++)
+	for (size_t i = 0; i < sizeof nes->ppu.fb / sizeof nes->ppu.fb[0]; i++)
 	{
-		const uint32_t rgb = nes_palette_rgb[nes->ppu.fb[i] & 0x3Fu];
+		const uint32_t rgb = nes_ppu_rgb(nes->ppu.fb[i]);
 		rgba[i * 4 + 0] = (uint8_t)(rgb >> 16);
 		rgba[i * 4 + 1] = (uint8_t)(rgb >> 8);
 		rgba[i * 4 + 2] = (uint8_t)rgb;

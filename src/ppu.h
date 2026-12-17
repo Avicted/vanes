@@ -83,11 +83,15 @@ typedef struct nes_ppu_s
 	uint8_t spr_lo[8];
 	uint8_t spr_hi[8];
 
-	uint8_t fb[NES_SCREEN_W * NES_SCREEN_H]; // palette indices (0-63)
+	uint16_t fb[NES_SCREEN_W * NES_SCREEN_H]; // palette index (bits 0-5) and $2001 emphasis (bits 6-8)
 } nes_ppu_t;
 
 // 0xRRGGBB for each of the 64 palette indices.
 extern const uint32_t nes_palette_rgb[64];
+
+// The colour of a framebuffer entry: the palette colour with the emphasis bits applied.
+uint32_t
+nes_ppu_rgb(uint16_t pixel);
 
 void
 nes_ppu_init(nes_ppu_t *p, nes_cart_t *cart);

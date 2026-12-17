@@ -922,6 +922,18 @@ test_ppu_palette_mirrors_and_is_not_buffered(va_test_t *t)
 }
 
 static void
+test_ppu_emphasis_dims_the_other_channels(va_test_t *t)
+{
+	const uint32_t base = nes_palette_rgb[0x21];
+	VA_TEST_TRUE(t, nes_ppu_rgb(0x21) == base);
+	const uint32_t red = nes_ppu_rgb(0x21 | (1u << 6)); // $2001 bit 5
+	VA_TEST_TRUE(t, (red >> 16) == (base >> 16));
+	VA_TEST_TRUE(t, ((red >> 8) & 0xFFu) < ((base >> 8) & 0xFFu));
+	VA_TEST_TRUE(t, (red & 0xFFu) < (base & 0xFFu));
+	VA_TEST_TRUE(t, nes_ppu_rgb(0x0F | (7u << 6)) == 0); // black stays black
+}
+
+static void
 test_ppu_nametable_mirroring(va_test_t *t)
 {
 	nes_t *nes = console((rom_spec_t){1, 0, 0, 0}); // horizontal: $2000 = $2400, $2800 = $2C00
@@ -1844,6 +1856,7 @@ main(void)
 		VA_TEST_CASE(test_missing_file),
 		VA_TEST_CASE(test_ppu_data_port_is_buffered),
 		VA_TEST_CASE(test_ppu_palette_mirrors_and_is_not_buffered),
+		VA_TEST_CASE(test_ppu_emphasis_dims_the_other_channels),
 		VA_TEST_CASE(test_ppu_nametable_mirroring),
 		VA_TEST_CASE(test_ppu_pattern_tables_come_from_the_cartridge),
 		VA_TEST_CASE(test_ppu_vblank_and_nmi),
