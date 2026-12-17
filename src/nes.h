@@ -91,9 +91,16 @@ nes_read_file(const char *path, nes_bytes_t *out);
 bool
 nes_save_path(const char *rom_path, char *out, size_t cap);
 
-// "<rom>.state"
+// "<rom>.state" for slot 0 (the file older versions wrote), "<rom>.stateN" for slots 1 and up.
 bool
-nes_state_path(const char *rom_path, char *out, size_t cap);
+nes_state_path(const char *rom_path, int slot, char *out, size_t cap);
+
+// Size of a save state blob, and a save into a caller's buffer (NES_ERR_SIZE if `cap` is smaller than that).
+size_t
+nes_state_size(const nes_t *nes);
+
+nes_err_t
+nes_save_state_into(const nes_t *nes, uint8_t *buf, size_t cap, size_t *len);
 
 // Whole-file helpers for the state blob (nes_save_state's buffer is malloc'd; the caller frees it).
 nes_err_t

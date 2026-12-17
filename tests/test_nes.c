@@ -1831,6 +1831,41 @@ test_save_path(va_test_t *t)
 	VA_TEST_FALSE(t, nes_save_path("0123456789abcdef", buf, sizeof buf));
 }
 
+static void
+test_state_path_slots(va_test_t *t)
+{
+	char buf[32];
+	VA_TEST_TRUE(t, nes_state_path("a.nes", 0, buf, sizeof buf));
+	VA_TEST_STR_EQ(t, buf, "a.nes.state");
+	VA_TEST_TRUE(t, nes_state_path("a.nes", 3, buf, sizeof buf));
+	VA_TEST_STR_EQ(t, buf, "a.nes.state3");
+	VA_TEST_FALSE(t, nes_state_path("0123456789abcdef0123456789", 3, buf, sizeof buf));
+}
+
+static void
+test_save_state_into_matches_save_state(va_test_t *t)
+{
+	nes_t *nes = marked_console((rom_spec_t){8, 4, 0x10, 0x00});
+	for (int i = 0; i < 3; i++)
+	{
+		nes_run_frame(nes);
+	}
+	drain_audio(nes);
+	uint8_t *a = NULL;
+	size_t alen = 0;
+	VA_TEST_INT_EQ(t, nes_save_state(nes, &a, &alen), NES_OK);
+	const size_t cap = nes_state_size(nes);
+	VA_TEST_INT_EQ(t, alen == cap, 1);
+	uint8_t *b = (uint8_t *)malloc(cap);
+	size_t blen = 0;
+	VA_TEST_INT_EQ(t, nes_save_state_into(nes, b, cap - 1, &blen), NES_ERR_SIZE);
+	VA_TEST_INT_EQ(t, nes_save_state_into(nes, b, cap, &blen), NES_OK);
+	VA_TEST_INT_EQ(t, blen == alen && memcmp(a, b, alen) == 0, 1);
+	free(a);
+	free(b);
+	nes_destroy(nes);
+}
+
 int
 main(void)
 {
@@ -1913,6 +1948,8 @@ main(void)
 		VA_TEST_CASE(test_mmc3_irq_reaches_the_cpu),
 		VA_TEST_CASE(test_battery_ram_round_trips_through_a_file),
 		VA_TEST_CASE(test_save_path),
+		VA_TEST_CASE(test_state_path_slots),
+		VA_TEST_CASE(test_save_state_into_matches_save_state),
 	};
 	return VA_TEST_RUN(cases);
 }
