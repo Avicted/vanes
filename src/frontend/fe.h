@@ -6,16 +6,51 @@
 
 #include <raylib.h>
 
+#define PATH_CAP   4096
+#define MAX_RECENT 10
+#define NUM_BTN	   8 // the NES buttons in bit order: A B Select Start Up Down Left Right
+#define MAX_SLOT   9 // save state slots 0..9
+#define FF_MIN	   2
+#define FF_MAX	   8
+
+enum
+{
+	SCALE_INTEGER,
+	SCALE_FIT,
+	SCALE_STRETCH,
+	SCALE_MODES
+};
+
+// Everything the user can change; config.c reads and writes it as vanes.ini.
+typedef struct settings_s
+{
+	int scale_mode;
+	bool par87;				// 8:7 pixel aspect ratio, like a TV
+	bool crop_tb;			// hide the top and bottom 8 lines (overscan)
+	bool crop_lr;			// hide the left and right 8 columns
+	bool crt;				// scanline shader
+	bool smooth;			// bilinear instead of nearest-neighbour
+	char palette[PATH_CAP]; // a .pal file; empty is the built-in palette
+	int volume;				// 0..10
+	bool mute;
+	int ff_speed; // frames per displayed frame while fast-forwarding
+	bool rewind;
+	int key[2][NUM_BTN]; // raylib key codes per player and button
+	int pad[2][NUM_BTN]; // raylib gamepad buttons
+	char last_dir[PATH_CAP];
+	char shots_dir[PATH_CAP];
+	char recent[MAX_RECENT][PATH_CAP];
+	int recent_count;
+} settings_t;
+
 // The game in the window: the console and the files that belong to it.
 typedef struct game_s
 {
 	nes_t *nes;
-	char rom[1024];
-	char sav[1100];
-	char state[1100];
+	char rom[PATH_CAP];
+	char sav[PATH_CAP + 16];
 	char name[256];
 	bool have_sav;
-	bool have_state;
 } game_t;
 
 // A message drawn over the picture for a couple of seconds.
@@ -24,6 +59,47 @@ typedef struct toast_s
 	char text[96];
 	int frames;
 } toast_t;
+
+// Past states of the running game, taken every other frame, so Backspace can run time backwards.
+typedef struct rewind_s
+{
+	uint8_t *buf; // `cap` states of `size` bytes, used as a ring
+	size_t size;
+	int cap;
+	int head; // next slot to write
+	int count;
+	int tick;
+} rewind_t;
+
+// Everything the frontend's pieces share.
+typedef struct app_s
+{
+	game_t game;
+	toast_t toast;
+	settings_t cfg;
+	rewind_t rewind;
+	bool cfg_dirty;
+	bool paused;
+	bool quit;
+	bool show_fps;
+	int slot;
+	int pending_state; // 1: save, 2: load; the main loop does it once the menu is closed
+} app_t;
+
+// config.c
+void
+config_defaults(settings_t *cfg);
+
+// Defaults, then whatever vanes.ini says. A missing or damaged file is not an error.
+void
+config_load(settings_t *cfg);
+
+void
+config_save(const settings_t *cfg);
+
+// Puts `path` first in the recent list.
+void
+config_add_recent(settings_t *cfg, const char *path);
 
 // video.c: the picture, the toast and centred text.
 void
@@ -35,30 +111,98 @@ draw_toast(toast_t *toast);
 void
 draw_centered(const char *text, int size, int y, Color color);
 
+void
+video_init(void);
+
+void
+video_close(void);
+
+// (Re)builds the colour table from the built-in palette or the .pal file in the settings; false if the file is bad.
+bool
+video_set_palette(const char *path);
+
 // Converts the PPU's palette indices to the RGBA buffer and uploads it.
 void
 update_picture(const nes_t *nes, uint8_t *rgba, Texture2D tex);
 
-// Draws the texture at the largest whole multiple that fits the window, centred.
+// Draws the texture into the window by the scale, aspect, crop, filter and shader settings.
 void
-draw_picture(Texture2D tex);
+draw_picture(Texture2D tex, const settings_t *cfg);
 
-// input.c: the keyboard and the first connected gamepad as NES buttons.
+// input.c: the keyboard and gamepads as NES buttons for a player (0 or 1).
 uint8_t
-input_buttons(void);
+input_buttons(const settings_t *cfg, int player);
+
+const char *
+key_name(int key);
+
+const char *
+pad_button_name(int button);
 
 // game.c: opening and closing ROMs, battery saves and save states.
 void
 game_close(game_t *game);
 
-// Loads a ROM into `game`, replacing what was there. On failure the old game stays.
+// Loads a ROM into `app->game`, replacing what was there. On failure the old game stays.
 bool
-game_open(game_t *game, const char *path, toast_t *toast);
+game_open(app_t *app, const char *path);
+
+// Slot paths; false when there is no game or the path does not fit.
+bool
+game_state_path(const game_t *game, int slot, char *out, size_t cap);
+
+// The picture saved next to a state.
+bool
+game_thumb_path(const game_t *game, int slot, char *out, size_t cap);
 
 void
-state_save(game_t *game, toast_t *toast);
+state_save(app_t *app, const Image *picture);
 
 void
-state_load(game_t *game, toast_t *toast);
+state_load(app_t *app);
+
+void
+rewind_reset(rewind_t *rw);
+
+// Sizes the ring for a console (no ring, and no memory used, when `enabled` is false).
+void
+rewind_init(rewind_t *rw, const nes_t *nes, bool enabled);
+
+// Records the machine every other frame.
+void
+rewind_push(rewind_t *rw, const nes_t *nes);
+
+// Goes back one step; false when there is nothing older.
+bool
+rewind_pop(rewind_t *rw, nes_t *nes);
+
+// menu.c: the overlay.
+typedef struct menu_s menu_t;
+
+menu_t *
+menu_create(void);
+
+void
+menu_destroy(menu_t *menu);
+
+bool
+menu_is_open(const menu_t *menu);
+
+void
+menu_open(menu_t *menu, app_t *app);
+
+// The file browser straight away (the O key).
+void
+menu_open_browser(menu_t *menu, app_t *app);
+
+void
+menu_close(menu_t *menu, app_t *app);
+
+// Reads input and runs what the user picked. Call once per frame while the menu is open.
+void
+menu_update(menu_t *menu, app_t *app);
+
+void
+menu_draw(menu_t *menu, const app_t *app);
 
 #endif

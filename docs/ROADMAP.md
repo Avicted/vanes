@@ -106,6 +106,11 @@ flag rises on its dot with no calibration offset, `sprite_overflow_tests` 1 to 5
 ROMs pass without it), `power_up_palette` (varies by console).
 Next: the open `sprdma_and_dmc_dma` ROM, MMC3 rev A, then the unstable opcodes and a CI target.
 
+Frontend (done): `src/frontend/` is split into `main.c` (loop, pacing), `menu.c` (overlay, file browser, binding
+capture), `config.c` (vanes.ini), `input.c`, `video.c` (scaling, crop, shader, palette table) and `game.c` (ROM, battery
+save, state slots, the rewind ring). The core gained `nes_state_path(rom, slot, ...)`, `nes_state_size` and
+`nes_save_state_into`. Not done: turbo buttons, MMC5/VRC.
+
 ## What's next
 Each step keeps `make test asan analyze format-check nestest` green.
 

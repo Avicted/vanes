@@ -36,12 +36,20 @@ make headless   # build/gcc/vanes-headless
 make window     # build/gcc/vanes, the raylib frontend
 ```
 
-`build/gcc/vanes [ROM.nes]` opens a window; with no argument it waits for a `.nes` file dropped on it (dropping
-another file later switches games and writes the battery save first). Keys: arrows, `Z` = B, `X` = A, `Enter` =
-Start, right `Shift` = Select, `R` = reset, `P` = pause, `F5` = save state, `F9` = load state (`<rom>.state`),
-`F11` or `Alt+Enter` = fullscreen, `F12` = screenshot (`vanes-N.png`), `Esc` = quit. The first connected gamepad
-works too, also when plugged in mid-game (d-pad or left stick, east = A, south or west = B, Back = Select,
-Start = Start). Without a sound device it runs silently at 60 frames a second.
+`build/gcc/vanes [ROM.nes]` opens a window; without a ROM, press `O` or drop a `.nes` file on it (dropping another
+file later switches games and writes the battery save first). `Esc` (or the pad's Guide button) opens the menu:
+open ROM (a file browser), recent ROMs, save states with a slot picker and thumbnail, reset, video, input, audio
+and gameplay settings, quit. Settings and the recent list live in `$XDG_CONFIG_HOME/vanes/vanes.ini`
+(`~/.config/vanes/vanes.ini`).
+
+Default keys, all rebindable in the menu (Input) for two players: player 1 arrows, `Z` = B, `X` = A, `Enter` = Start,
+right `Shift` = Select; player 2 `WASD`, `G` = B, `H` = A, `Y` = Start, `T` = Select. The first connected gamepad
+is player 1 and the second player 2 (d-pad or left stick, east = A, south or west = B), also when plugged in
+mid-game. Other keys: `R` reset, `P` pause, `F5` save state, `F9` load state, `[` and `]` pick the state slot (0 to 9;
+slot 0 is `<rom>.state`, the others `<rom>.stateN`), hold `Tab` (or R1/R2) to fast-forward, hold `Backspace` (or
+L1/L2) to rewind about 10 seconds, `F3` frame rate, `F11` or `Alt+Enter` fullscreen, `F12` screenshot (next to the ROM, or in
+`shots_dir`). Video options: integer, fit or stretch scaling, 8:7 pixel aspect, overscan crop, a scanline shader,
+a smooth filter and a `.pal` palette file. Without a sound device it runs silently at 60 frames a second.
 
 `vanes-headless ROM.nes` prints what the cartridge is. `--steps N` runs N instructions.
 `--frames N` runs N frames, prints a `va_hash` fingerprint of the last picture, and `--ppm out.ppm` also

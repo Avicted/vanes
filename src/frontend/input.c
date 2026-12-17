@@ -1,23 +1,18 @@
-// vanes frontend: keyboard and gamepad to NES buttons.
+// vanes frontend: keyboard and gamepads to NES buttons, and names for the binding screens.
 #include "fe.h"
+
+#include <stdio.h>
 
 #define MAX_PADS 4 // raylib's gamepad slots
 
-static const struct
-{
-	int key;
-	uint8_t button;
-} keymap[] = {{KEY_X, NES_BTN_A},		  {KEY_Z, NES_BTN_B},		 {KEY_RIGHT_SHIFT, NES_BTN_SELECT},
-			  {KEY_ENTER, NES_BTN_START}, {KEY_UP, NES_BTN_UP},		 {KEY_DOWN, NES_BTN_DOWN},
-			  {KEY_LEFT, NES_BTN_LEFT},	  {KEY_RIGHT, NES_BTN_RIGHT}};
-
-// The first connected gamepad. Plugging one in mid-game just works, since this is asked every frame.
+// The raylib gamepad slot of the Nth connected pad (0 = first), or -1. Plugging one in mid-game just works,
+// since this is asked every frame.
 static int
-first_gamepad(void)
+nth_gamepad(int n)
 {
 	for (int i = 0; i < MAX_PADS; i++)
 	{
-		if (IsGamepadAvailable(i))
+		if (IsGamepadAvailable(i) && n-- == 0)
 		{
 			return i;
 		}
@@ -25,46 +20,129 @@ first_gamepad(void)
 	return -1;
 }
 
-// The buttons of a gamepad plus its left stick as a d-pad. East is A and South is B, like the NES's own
-// right-to-left layout on a Nintendo pad; West works as B too for pads that label them the other way.
+// The bound buttons of a gamepad plus its left stick as a d-pad. West counts as B too, for pads that label
+// the face buttons the other way round.
 static uint8_t
-gamepad_buttons(int pad)
+gamepad_buttons(const settings_t *cfg, int player, int pad)
 {
-	if (pad < 0)
+	if (pad < 0 || player < 0 || player > 1)
 	{
 		return 0;
 	}
 	uint8_t out = 0;
-	out |= IsGamepadButtonDown(pad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) ? NES_BTN_A : 0;
-	out |= IsGamepadButtonDown(pad, GAMEPAD_BUTTON_RIGHT_FACE_DOWN) ? NES_BTN_B : 0;
-	out |= IsGamepadButtonDown(pad, GAMEPAD_BUTTON_RIGHT_FACE_LEFT) ? NES_BTN_B : 0;
-	out |= IsGamepadButtonDown(pad, GAMEPAD_BUTTON_MIDDLE_LEFT) ? NES_BTN_SELECT : 0;
-	out |= IsGamepadButtonDown(pad, GAMEPAD_BUTTON_MIDDLE_RIGHT) ? NES_BTN_START : 0;
+	for (int b = 0; b < NUM_BTN; b++)
+	{
+		if (IsGamepadButtonDown(pad, cfg->pad[player][b]))
+		{
+			out |= (uint8_t)(1u << b);
+		}
+	}
+	if (IsGamepadButtonDown(pad, GAMEPAD_BUTTON_RIGHT_FACE_LEFT))
+	{
+		out |= NES_BTN_B;
+	}
 	const float ax = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_LEFT_X);
 	const float ay = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_LEFT_Y);
-	out |= (IsGamepadButtonDown(pad, GAMEPAD_BUTTON_LEFT_FACE_UP) || ay < -0.5f) ? NES_BTN_UP : 0;
-	out |= (IsGamepadButtonDown(pad, GAMEPAD_BUTTON_LEFT_FACE_DOWN) || ay > 0.5f) ? NES_BTN_DOWN : 0;
-	out |= (IsGamepadButtonDown(pad, GAMEPAD_BUTTON_LEFT_FACE_LEFT) || ax < -0.5f) ? NES_BTN_LEFT : 0;
-	out |= (IsGamepadButtonDown(pad, GAMEPAD_BUTTON_LEFT_FACE_RIGHT) || ax > 0.5f) ? NES_BTN_RIGHT : 0;
+	out |= ay < -0.5f ? NES_BTN_UP : 0;
+	out |= ay > 0.5f ? NES_BTN_DOWN : 0;
+	out |= ax < -0.5f ? NES_BTN_LEFT : 0;
+	out |= ax > 0.5f ? NES_BTN_RIGHT : 0;
 	return out;
 }
 
 static uint8_t
-keyboard_buttons(void)
+keyboard_buttons(const settings_t *cfg, int player)
 {
-	uint8_t out = 0;
-	for (size_t i = 0; i < sizeof keymap / sizeof keymap[0]; i++)
+	// Alt+Enter is the fullscreen shortcut, not Start.
+	if (IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT))
 	{
-		if (IsKeyDown(keymap[i].key))
+		return 0;
+	}
+	uint8_t out = 0;
+	for (int b = 0; b < NUM_BTN; b++)
+	{
+		if (IsKeyDown(cfg->key[player][b]))
 		{
-			out |= keymap[i].button;
+			out |= (uint8_t)(1u << b);
 		}
 	}
 	return out;
 }
 
 uint8_t
-input_buttons(void)
+input_buttons(const settings_t *cfg, int player)
 {
-	return keyboard_buttons() | gamepad_buttons(first_gamepad());
+	return keyboard_buttons(cfg, player) | gamepad_buttons(cfg, player, nth_gamepad(player));
+}
+
+const char *
+key_name(int key)
+{
+	static char buf[16];
+	if ((key >= KEY_A && key <= KEY_Z) || (key >= KEY_ZERO && key <= KEY_NINE))
+	{
+		snprintf(buf, sizeof buf, "%c", key);
+		return buf;
+	}
+	if (key >= KEY_F1 && key <= KEY_F12)
+	{
+		snprintf(buf, sizeof buf, "F%d", key - KEY_F1 + 1);
+		return buf;
+	}
+	switch (key)
+	{
+	case KEY_SPACE:
+		return "Space";
+	case KEY_ENTER:
+		return "Enter";
+	case KEY_TAB:
+		return "Tab";
+	case KEY_BACKSPACE:
+		return "Backspace";
+	case KEY_UP:
+		return "Up";
+	case KEY_DOWN:
+		return "Down";
+	case KEY_LEFT:
+		return "Left";
+	case KEY_RIGHT:
+		return "Right";
+	case KEY_LEFT_SHIFT:
+		return "L-Shift";
+	case KEY_RIGHT_SHIFT:
+		return "R-Shift";
+	case KEY_LEFT_CONTROL:
+		return "L-Ctrl";
+	case KEY_RIGHT_CONTROL:
+		return "R-Ctrl";
+	case KEY_COMMA:
+		return ",";
+	case KEY_PERIOD:
+		return ".";
+	case KEY_SLASH:
+		return "/";
+	case KEY_SEMICOLON:
+		return ";";
+	case KEY_APOSTROPHE:
+		return "'";
+	case KEY_MINUS:
+		return "-";
+	case KEY_EQUAL:
+		return "=";
+	case KEY_KP_0:
+		return "Pad 0";
+	default:
+		break;
+	}
+	snprintf(buf, sizeof buf, "key %d", key);
+	return buf;
+}
+
+const char *
+pad_button_name(int button)
+{
+	static const char *const names[] = {"?",	"D-Up",	  "D-Right", "D-Down", "D-Left",  "North",
+										"East", "South",  "West",	 "L1",	   "L2",	  "R1",
+										"R2",	"Select", "Guide",	 "Start",  "L-Stick", "R-Stick"};
+	return button >= 0 && button < (int)(sizeof names / sizeof names[0]) ? names[button] : "?";
 }
