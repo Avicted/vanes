@@ -22,6 +22,25 @@ const uint32_t nes_palette_rgb[64] = {
 #define V_HORIZONTAL (V_COARSE_X | V_NT_X)
 #define V_VERTICAL	 (V_COARSE_Y | V_NT_Y | V_FINE_Y)
 
+// Each emphasis bit ($2001 bit 5 red, 6 green, 7 blue) dims the two other channels to about 0.82.
+uint32_t
+nes_ppu_rgb(uint16_t pixel)
+{
+	const uint32_t rgb = nes_palette_rgb[pixel & 0x3Fu];
+	uint32_t channel[3] = {(rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu};
+	for (unsigned bit = 0; bit < 3; bit++)
+	{
+		if (((pixel >> (6 + bit)) & 1u) != 0)
+		{
+			for (unsigned c = 0; c < 3; c++)
+			{
+				channel[c] = c == bit ? channel[c] : channel[c] * 209u / 256u;
+			}
+		}
+	}
+	return (channel[0] << 16) | (channel[1] << 8) | channel[2];
+}
+
 // ---- the PPU bus -----------------------------------------------------------------------------
 
 // $1F10, $1F14, $1F18 and $1F1C are the same bytes as $3F00, $3F04, $3F08 and $3F0C.
@@ -547,7 +566,8 @@ draw_pixel(nes_ppu_t *p)
 	{
 		color = p->palette[0];
 	}
-	p->fb[(unsigned)p->scanline * NES_SCREEN_W + (unsigned)x] = (uint8_t)(color & 0x3Fu);
+	p->fb[(unsigned)p->scanline * NES_SCREEN_W + (unsigned)x] =
+		(uint16_t)((color & 0x3Fu) | ((unsigned)(p->mask & 0xE0u) << 1));
 }
 
 // ---- the clock -------------------------------------------------------------------------------

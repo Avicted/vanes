@@ -164,9 +164,9 @@ write_ppm(const nes_ppu_t *ppu, const char *path)
 		return false;
 	}
 	(void)fprintf(f, "P6\n%d %d\n255\n", NES_SCREEN_W, NES_SCREEN_H);
-	for (size_t i = 0; i < sizeof ppu->fb; i++)
+	for (size_t i = 0; i < sizeof ppu->fb / sizeof ppu->fb[0]; i++)
 	{
-		const uint32_t rgb = nes_palette_rgb[ppu->fb[i] & 0x3Fu];
+		const uint32_t rgb = nes_ppu_rgb(ppu->fb[i]);
 		const uint8_t px[3] = {(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb};
 		(void)fwrite(px, 1, sizeof px, f);
 	}
