@@ -13,7 +13,7 @@ SAN    := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame
 
 CORE    := $(filter-out src/main_%.c,$(wildcard src/*.c))
 HEADERS := $(wildcard src/*.h) $(wildcard third_party/va/*.h)
-FIRST_PARTY := src/*.c src/*.h tests/*.c
+FIRST_PARTY := src/*.c src/*.h src/frontend/*.c src/frontend/*.h tests/*.c
 
 VARIANTS := gcc clang gcc-asan clang-asan
 cc_gcc := gcc
@@ -74,9 +74,11 @@ valgrind:
 .PHONY: window
 window: build/gcc/vanes
 
-build/gcc/vanes: src/main_raylib.c $(CORE) $(HEADERS)
+FRONTEND := $(wildcard src/frontend/*.c)
+
+build/gcc/vanes: $(FRONTEND) $(wildcard src/frontend/*.h) $(CORE) $(HEADERS)
 	@mkdir -p $(@D)
-	gcc $(CFLAGS) src/main_raylib.c $(CORE) -o $@ -lm $$(pkg-config --cflags --libs raylib)
+	gcc $(CFLAGS) -Isrc/frontend $(FRONTEND) $(CORE) -o $@ -lm $$(pkg-config --cflags --libs raylib)
 
 ## nestest: run nestest against its log; ROMS=dir holding nestest.nes and nestest.log (default: the probe collection)
 ROMS ?= /home/avic/projects/probe/nes-test-roms/other
