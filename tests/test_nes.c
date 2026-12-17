@@ -1132,9 +1132,11 @@ test_apu_length_table(va_test_t *t)
 	for (unsigned i = 0; i < 4; i++)
 	{
 		nes_write(nes, 0x4003, (uint8_t)(i << 3));
+		tick_apu(&nes->apu, 1); // a length write lands after the next cycle's length clock
 		VA_TEST_INT_EQ(t, nes->apu.pulse[0].length, want[i]);
 	}
 	nes_write(nes, 0x4003, 0x1F << 3);
+	tick_apu(&nes->apu, 1);
 	VA_TEST_INT_EQ(t, nes->apu.pulse[0].length, 30);
 	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x01, 0x01);
 	nes_write(nes, 0x4015, 0x00); // disabling a channel clears its length
@@ -1159,6 +1161,30 @@ test_apu_frame_counter_raises_and_clears_its_irq(va_test_t *t)
 	nes_write(nes, 0x4017, 0x40);						// inhibit
 	tick_apu(a, 3 * 29830);
 	VA_TEST_INT_EQ(t, a->irq & NES_IRQ_FRAME, 0);
+	nes_destroy(nes);
+}
+
+// Halt and reload writes land after the next cycle's length clock; a reload of a running counter in that cycle is
+// dropped.
+static void
+test_apu_length_writes_land_after_the_clock(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes_apu_t *a = &nes->apu;
+	nes_write(nes, 0x4015, 0x01);
+	nes_write(nes, 0x4003, 0x38); // length 6, running
+	tick_apu(a, 1);
+	a->len_clocked = 0;
+	nes_write(nes, 0x4000, 0x20); // halt: not visible until the next tick
+	VA_TEST_TRUE(t, !a->pulse[0].env.loop);
+	tick_apu(a, 1);
+	VA_TEST_TRUE(t, a->pulse[0].env.loop);
+	nes_write(nes, 0x4000, 0x00);
+	tick_apu(a, 1);
+	a->fc_cycle = 14912;		  // the next tick is the half-frame length clock
+	nes_write(nes, 0x4003, 0x18); // reload with 2 in that cycle
+	tick_apu(a, 1);
+	VA_TEST_INT_EQ(t, a->pulse[0].length, 5); // clocked from 6, the reload ignored
 	nes_destroy(nes);
 }
 
@@ -1196,6 +1222,7 @@ test_apu_mixer_matches_the_nonlinear_formula(va_test_t *t)
 	nes_write(nes, 0x4006, 0x40);
 	nes_write(nes, 0x4003, 0x08);
 	nes_write(nes, 0x4007, 0x08);
+	tick_apu(a, 1);
 	a->pulse[0].seq = 1; // a high step of duty 0
 	a->pulse[1].seq = 1;
 	a->pulse[0].duty = 0;
@@ -1821,6 +1848,7 @@ main(void)
 		VA_TEST_CASE(test_controller_shift_order),
 		VA_TEST_CASE(test_apu_length_table),
 		VA_TEST_CASE(test_apu_frame_counter_raises_and_clears_its_irq),
+		VA_TEST_CASE(test_apu_length_writes_land_after_the_clock),
 		VA_TEST_CASE(test_apu_five_step_mode_has_no_irq),
 		VA_TEST_CASE(test_apu_mixer_matches_the_nonlinear_formula),
 		VA_TEST_CASE(test_apu_sweep_mutes_and_negates_differently),

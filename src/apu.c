@@ -332,10 +332,13 @@ clock_half(nes_apu_t *a)
 {
 	for (unsigned i = 0; i < 2; i++)
 	{
+		a->len_clocked |= a->pulse[i].length > 0 ? 1u << i : 0u;
 		length_clock(&a->pulse[i].length, a->pulse[i].env.loop);
 		sweep_clock(&a->pulse[i]);
 	}
+	a->len_clocked |= a->tri.length > 0 ? 4u : 0u;
 	length_clock(&a->tri.length, a->tri.control);
+	a->len_clocked |= a->noise.length > 0 ? 8u : 0u;
 	length_clock(&a->noise.length, a->noise.env.loop);
 }
 
@@ -432,10 +435,35 @@ emit(nes_apu_t *a, float x)
 	a->ring[a->head++ & (NES_AUDIO_RING - 1u)] = s;
 }
 
+// Applies the halt flag writes of the previous cycle (they land after this cycle's length clock).
+static void
+halt_apply(nes_apu_t *a)
+{
+	bool *flag[4] = {&a->pulse[0].env.loop, &a->pulse[1].env.loop, &a->tri.control, &a->noise.env.loop};
+	uint8_t *length[4] = {&a->pulse[0].length, &a->pulse[1].length, &a->tri.length, &a->noise.length};
+	for (unsigned i = 0; i < 4; i++)
+	{
+		if (a->reload_pending[i])
+		{
+			if ((a->len_clocked & (1u << i)) == 0)
+			{
+				*length[i] = a->reload_value[i];
+			}
+			a->reload_pending[i] = false;
+		}
+		if (a->halt_pending[i])
+		{
+			*flag[i] = a->halt_value[i];
+			a->halt_pending[i] = false;
+		}
+	}
+}
+
 void
 nes_apu_tick(nes_apu_t *a)
 {
 	a->odd = !a->odd;
+	a->len_clocked = 0;
 	if (a->odd)
 	{
 		pulse_tick(&a->pulse[0]);
@@ -445,6 +473,7 @@ nes_apu_tick(nes_apu_t *a)
 	triangle_tick(&a->tri);
 	dmc_tick(a);
 	frame_tick(a);
+	halt_apply(a);
 
 	a->acc += nes_apu_mix(a);
 	a->acc_n++;
@@ -498,6 +527,7 @@ write_status(nes_apu_t *a, uint8_t v)
 	{
 		a->noise.length = 0;
 	}
+	memset(a->reload_pending, 0, sizeof a->reload_pending);
 	a->irq &= ~NES_IRQ_DMC;
 	if ((v & 0x10u) == 0)
 	{
@@ -510,6 +540,24 @@ write_status(nes_apu_t *a, uint8_t v)
 	}
 }
 
+// Keeps `*flag` at its old value and queues the new one for after the next length clock.
+static void
+delay_halt(nes_apu_t *a, unsigned ch, bool *flag, bool old)
+{
+	a->halt_value[ch] = *flag;
+	a->halt_pending[ch] = true;
+	*flag = old;
+}
+
+// Same for a length reload: `*length` keeps its old value until the next cycle's length clock has run.
+static void
+delay_reload(nes_apu_t *a, unsigned ch, uint8_t *length, uint8_t old)
+{
+	a->reload_value[ch] = *length;
+	a->reload_pending[ch] = true;
+	*length = old;
+}
+
 void
 nes_apu_write(nes_apu_t *a, uint16_t addr, uint8_t v)
 {
@@ -519,16 +567,32 @@ nes_apu_write(nes_apu_t *a, uint16_t addr, uint8_t v)
 	case 0x4001:
 	case 0x4002:
 	case 0x4003:
-		pulse_write(&a->pulse[0], addr & 3u, v);
-		break;
 	case 0x4004:
 	case 0x4005:
 	case 0x4006:
 	case 0x4007:
-		pulse_write(&a->pulse[1], addr & 3u, v);
+	{
+		const unsigned ch = (addr >> 2) & 1u;
+		nes_pulse_t *p = &a->pulse[ch];
+		const bool halt = p->env.loop;
+		const uint8_t length = p->length;
+		pulse_write(p, addr & 3u, v);
+		if ((addr & 3u) == 0)
+		{
+			delay_halt(a, ch, &p->env.loop, halt);
+		}
+		else if ((addr & 3u) == 3 && p->enabled)
+		{
+			delay_reload(a, ch, &p->length, length);
+		}
 		break;
+	}
 	case 0x4008:
+	{
+		const bool halt = a->tri.control;
 		a->tri.control = (v & 0x80u) != 0;
+		delay_halt(a, 2, &a->tri.control, halt);
+	}
 		a->tri.linear_reload = v & 0x7Fu;
 		break;
 	case 0x400A:
@@ -538,13 +602,19 @@ nes_apu_write(nes_apu_t *a, uint16_t addr, uint8_t v)
 		a->tri.period = (uint16_t)((a->tri.period & 0x0FFu) | ((v & 7u) << 8));
 		if (a->tri.enabled)
 		{
+			const uint8_t length = a->tri.length;
 			a->tri.length = length_table[v >> 3];
+			delay_reload(a, 2, &a->tri.length, length);
 		}
 		a->tri.reload = true;
 		break;
 	case 0x400C:
+	{
+		const bool halt = a->noise.env.loop;
 		envelope_write(&a->noise.env, v);
+		delay_halt(a, 3, &a->noise.env.loop, halt);
 		break;
+	}
 	case 0x400E:
 		a->noise.mode = (v & 0x80u) != 0;
 		a->noise.period = (uint16_t)(noise_periods[v & 0x0Fu] - 1u);
@@ -552,7 +622,9 @@ nes_apu_write(nes_apu_t *a, uint16_t addr, uint8_t v)
 	case 0x400F:
 		if (a->noise.enabled)
 		{
+			const uint8_t length = a->noise.length;
 			a->noise.length = length_table[v >> 3];
+			delay_reload(a, 3, &a->noise.length, length);
 		}
 		a->noise.env.start = true;
 		break;
@@ -608,7 +680,7 @@ nes_apu_init(nes_apu_t *a, uint32_t sample_rate, uint8_t (*read)(void *, uint16_
 	a->dmc.bits = 8;
 	a->dmc.silence = true;
 	a->dmc.sample_length = 1;
-	a->fc_cycle = 9; // as if $4017 = 0 was written 9 cycles before the first instruction
+	a->fc_cycle = 7; // as if $4017 = 0 was written 9 to 12 cycles before the first instruction (its delay takes 3 to 4)
 
 	for (unsigned i = 1; i < 31; i++)
 	{
@@ -630,7 +702,7 @@ nes_apu_reset(nes_apu_t *a)
 	write_status(a, 0);
 	a->irq = 0;
 	a->dmc.level &= 1u; // the DMC output level keeps only its low bit
-	a->fc_cycle = 9;
+	a->fc_cycle = 7;
 	a->fc_delay = 0;
 	a->tri.reload = false;
 }
