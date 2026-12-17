@@ -377,9 +377,10 @@ nes_save_path(const char *rom_path, char *out, size_t cap)
 }
 
 bool
-nes_state_path(const char *rom_path, char *out, size_t cap)
+nes_state_path(const char *rom_path, int slot, char *out, size_t cap)
 {
-	const int n = snprintf(out, cap, "%s.state", rom_path);
+	const int n =
+		slot <= 0 ? snprintf(out, cap, "%s.state", rom_path) : snprintf(out, cap, "%s.state%d", rom_path, slot);
 	return n > 0 && (size_t)n < cap;
 }
 
@@ -461,18 +462,30 @@ state_pieces(const nes_t *nes, const void *piece[7], size_t size[7], state_conso
 	return total;
 }
 
+size_t
+nes_state_size(const nes_t *nes)
+{
+	uint32_t sizes[7];
+	state_sizes(nes, sizes);
+	size_t total = sizeof(state_header_t);
+	for (size_t i = 0; i < 7; i++)
+	{
+		total += sizes[i];
+	}
+	return total;
+}
+
 nes_err_t
-nes_save_state(const nes_t *nes, uint8_t **out, size_t *len)
+nes_save_state_into(const nes_t *nes, uint8_t *buf, size_t cap, size_t *len)
 {
 	state_console_t console;
 	memset(&console, 0, sizeof console);
 	const void *piece[7];
 	size_t size[7];
 	const size_t total = state_pieces(nes, piece, size, &console);
-	uint8_t *blob = (uint8_t *)malloc(sizeof(state_header_t) + total);
-	if (blob == NULL)
+	if (cap < sizeof(state_header_t) + total)
 	{
-		return NES_ERR_NOMEM;
+		return NES_ERR_SIZE;
 	}
 	state_header_t head;
 	memset(&head, 0, sizeof head);
@@ -480,18 +493,36 @@ nes_save_state(const nes_t *nes, uint8_t **out, size_t *len)
 	head.version = STATE_VERSION;
 	head.fingerprint = nes->fingerprint;
 	state_sizes(nes, head.sizes);
-	memcpy(blob, &head, sizeof head);
+	memcpy(buf, &head, sizeof head);
 	size_t at = sizeof head;
 	for (size_t i = 0; i < 7; i++)
 	{
 		if (size[i] != 0)
 		{
-			memcpy(blob + at, piece[i], size[i]);
+			memcpy(buf + at, piece[i], size[i]);
 		}
 		at += size[i];
 	}
-	*out = blob;
 	*len = at;
+	return NES_OK;
+}
+
+nes_err_t
+nes_save_state(const nes_t *nes, uint8_t **out, size_t *len)
+{
+	const size_t cap = nes_state_size(nes);
+	uint8_t *blob = (uint8_t *)malloc(cap);
+	if (blob == NULL)
+	{
+		return NES_ERR_NOMEM;
+	}
+	const nes_err_t err = nes_save_state_into(nes, blob, cap, len);
+	if (err != NES_OK)
+	{
+		free(blob);
+		return err;
+	}
+	*out = blob;
 	return NES_OK;
 }
 
