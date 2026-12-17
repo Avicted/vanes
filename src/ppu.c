@@ -530,20 +530,20 @@ nes_ppu_tick(nes_ppu_t *p)
 		{
 			p->status &= (uint8_t)~(NES_STATUS_VBLANK | NES_STATUS_SPRITE0 | NES_STATUS_OVERFLOW);
 		}
+		if (rendering && ((dot >= 2 && dot <= 257) || (dot >= 322 && dot <= 337)))
+		{
+			p->sh_lo = (uint16_t)(p->sh_lo << 1);
+			p->sh_hi = (uint16_t)(p->sh_hi << 1);
+			p->sh_at_lo = (uint16_t)(p->sh_at_lo << 1);
+			p->sh_at_hi = (uint16_t)(p->sh_at_hi << 1);
+		}
 		if (visible && dot >= 1 && dot <= NES_SCREEN_W)
 		{
-			draw_pixel(p);
+			draw_pixel(p); // after this dot's shift
 		}
 		if (rendering)
 		{
 			const bool fetching = (dot >= 1 && dot <= 256) || (dot >= 321 && dot <= 336);
-			if ((dot >= 2 && dot <= 257) || (dot >= 322 && dot <= 337))
-			{
-				p->sh_lo = (uint16_t)(p->sh_lo << 1);
-				p->sh_hi = (uint16_t)(p->sh_hi << 1);
-				p->sh_at_lo = (uint16_t)(p->sh_at_lo << 1);
-				p->sh_at_hi = (uint16_t)(p->sh_at_hi << 1);
-			}
 			if (fetching)
 			{
 				fetch_background(p, dot);
