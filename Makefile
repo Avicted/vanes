@@ -74,8 +74,6 @@ valgrind:
 .PHONY: window
 window: build/gcc/vanes
 
-FRONTEND := $(wildcard src/frontend/*.c)
-
 build/gcc/vanes: $(FRONTEND) $(wildcard src/frontend/*.h) $(CORE) $(HEADERS)
 	@mkdir -p $(@D)
 	gcc $(CFLAGS) -Isrc/frontend $(FRONTEND) $(CORE) -o $@ -lm $$(pkg-config --cflags --libs raylib)
@@ -87,15 +85,16 @@ nestest: build/gcc/vanes-headless
 	build/gcc/vanes-headless $(ROMS)/nestest.nes --nestest $(ROMS)/nestest.log
 
 ## analyze: gcc -fanalyzer and clang-tidy over src/ and tests/
-ANALYZE_SRCS := $(CORE) src/main_headless.c tests/test_nes.c
+FRONTEND := $(wildcard src/frontend/*.c)
+ANALYZE_SRCS := $(CORE) $(FRONTEND) src/main_headless.c tests/test_nes.c
 .PHONY: analyze $(addprefix analyze-gcc-,$(ANALYZE_SRCS)) $(addprefix analyze-tidy-,$(ANALYZE_SRCS))
 analyze: $(addprefix analyze-gcc-,$(ANALYZE_SRCS)) $(addprefix analyze-tidy-,$(ANALYZE_SRCS))
 $(addprefix analyze-gcc-,$(ANALYZE_SRCS)): analyze-gcc-%:
 	@echo "analyze: gcc -fanalyzer $*"
-	@gcc $(CFLAGS) -fanalyzer -c -o /dev/null $*
+	@gcc $(CFLAGS) -Isrc/frontend -fanalyzer -c -o /dev/null $*
 $(addprefix analyze-tidy-,$(ANALYZE_SRCS)): analyze-tidy-%:
 	@echo "analyze: clang-tidy $*"
-	@clang-tidy --quiet $* -- $(CFLAGS)
+	@clang-tidy --quiet $* -- $(CFLAGS) -Isrc/frontend
 
 ## format: clang-format the first-party sources in place
 .PHONY: format
