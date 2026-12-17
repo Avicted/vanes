@@ -36,8 +36,55 @@ cart_tick(nes_t *nes)
 	}
 }
 
-// The CPU's per-cycle hook. A DMC sample fetch (started by the APU tick) stalls the CPU, so the
-// cycles it steals run here, on the machine, and count as CPU cycles.
+// The first half of a cycle, up to the bus access: the APU, the mapper and the PPU dots before it.
+static void
+cycle_first_half(nes_t *nes)
+{
+	nes_apu_tick(&nes->apu);
+	cart_tick(nes);
+	nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
+	run_dots(nes, DOTS_BEFORE_ACCESS);
+}
+
+// A cycle the CPU spends halted (DMA): time passes, the CPU does not run.
+static void
+stolen_cycle(nes_t *nes)
+{
+	nes->cpu.cycles++;
+	cycle_first_half(nes);
+	run_dots(nes, 3 - DOTS_BEFORE_ACCESS);
+}
+
+// The DMC's sample fetch. It halts the CPU at its next read cycle (a write makes it wait). The halt cycle is
+// that read cycle itself, then comes a dummy cycle, an alignment cycle when the get would land on a put
+// cycle, and the get: 3 or 4 cycles stolen. The halted cycles repeat the CPU's read, so a register with side
+// effects is read 2 or 3 times before the real access; the controllers only see consecutive reads of their
+// address as one.
+static void
+dmc_dma(nes_t *nes)
+{
+	nes_cpu_t *c = &nes->cpu;
+	const uint16_t addr = c->access_addr;
+	const bool repeat = c->access_real;
+	const bool controller = addr == 0x4016u || addr == 0x4017u;
+	const unsigned steal = ((c->cycles - 1u) & 1u) == 0 ? 3u : 4u;
+	for (unsigned k = 0; k < steal; k++)
+	{
+		if (k + 1 == steal)
+		{
+			nes_apu_dmc_complete(&nes->apu);
+		}
+		else if (repeat && (!controller || k == 0))
+		{
+			(void)nes_read(nes, addr);
+		}
+		run_dots(nes, 3 - DOTS_BEFORE_ACCESS);
+		c->cycles++;
+		cycle_first_half(nes);
+	}
+}
+
+// The CPU's per-cycle hook.
 static void
 bus_tick(void *ctx, bool second_half)
 {
@@ -47,29 +94,11 @@ bus_tick(void *ctx, bool second_half)
 		run_dots(nes, 3 - DOTS_BEFORE_ACCESS);
 		return;
 	}
-	nes_apu_tick(&nes->apu);
-	cart_tick(nes);
-	nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
-	run_dots(nes, DOTS_BEFORE_ACCESS);
-	while (nes->apu.dmc_stall != 0)
+	cycle_first_half(nes);
+	if (nes->apu.dmc_request && !nes->cpu.access_write)
 	{
-		nes->apu.dmc_stall--;
-		nes->cpu.cycles++;
-		run_dots(nes, 3 - DOTS_BEFORE_ACCESS);
-		nes_apu_tick(&nes->apu);
-		cart_tick(nes);
-		nes->cpu.irq = (nes->cpu.irq & ~(NES_IRQ_FRAME | NES_IRQ_DMC)) | nes->apu.irq;
-		run_dots(nes, DOTS_BEFORE_ACCESS);
+		dmc_dma(nes);
 	}
-}
-
-// A cycle the CPU spends halted (DMA): time passes, the CPU does not run.
-static void
-stolen_cycle(nes_t *nes)
-{
-	nes->cpu.cycles++;
-	bus_tick(nes, false);
-	bus_tick(nes, true);
 }
 
 // A PPU access right after vblank began can cancel the NMI that has not been taken yet.
@@ -98,6 +127,13 @@ oam_dma(nes_t *nes, uint8_t value)
 	}
 	for (unsigned i = 0; i < 256; i++)
 	{
+		if (nes->apu.dmc_request)
+		{
+			// The DMC takes this get slot, and the copy needs an alignment cycle to get back on a get.
+			nes_apu_dmc_complete(&nes->apu);
+			stolen_cycle(nes);
+			stolen_cycle(nes);
+		}
 		stolen_cycle(nes);
 		const uint8_t byte = nes_read(nes, (uint16_t)(page + i));
 		stolen_cycle(nes);

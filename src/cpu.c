@@ -203,12 +203,22 @@ tick(nes_cpu_t *c, bool second_half)
 	}
 }
 
+// Runs the first half of a cycle. `addr` is what the cycle puts on the bus, `real` is false for internal cycles.
 static void
-cycle(nes_cpu_t *c)
+cycle_at(nes_cpu_t *c, uint16_t addr, bool write, bool real)
 {
 	c->cycles++;
 	c->spent++;
+	c->access_addr = addr;
+	c->access_write = write;
+	c->access_real = real;
 	tick(c, false);
+}
+
+static void
+cycle(nes_cpu_t *c)
+{
+	cycle_at(c, 0, false, false);
 }
 
 // Runs the cycles of an instruction that had no bus access of their own (internal work, page
@@ -226,7 +236,7 @@ finish(nes_cpu_t *c, int cycles)
 static uint8_t
 rd(nes_cpu_t *c, uint16_t addr)
 {
-	cycle(c);
+	cycle_at(c, addr, false, true);
 	const uint8_t value = c->bus.read(c->bus.ctx, addr);
 	tick(c, true);
 	return value;
@@ -235,7 +245,7 @@ rd(nes_cpu_t *c, uint16_t addr)
 static void
 wr(nes_cpu_t *c, uint16_t addr, uint8_t value)
 {
-	cycle(c);
+	cycle_at(c, addr, true, true);
 	c->bus.write(c->bus.ctx, addr, value);
 	tick(c, true);
 }

@@ -41,6 +41,11 @@ typedef struct nes_cpu_s
 	bool nmi;		// an NMI edge waiting to be taken
 	uint32_t irq;	// one bit per asserted IRQ source (a level, not an edge)
 	bool jammed;	// executed a JAM opcode: only a reset recovers
+	// The bus access of the cycle being run, for DMA that halts the CPU: halted cycles repeat a read (and a
+	// write makes DMA wait). Internal cycles are reads with no address of their own (`access_real` false).
+	uint16_t access_addr;
+	bool access_write;
+	bool access_real;
 	// Interrupt polling sees the lines as they were before the instruction's last cycle, so what rose during
 	// that cycle waits for the next instruction. `late_*` are the lines that rose in the cycles after the poll.
 	bool late_nmi;
