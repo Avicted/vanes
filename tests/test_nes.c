@@ -934,6 +934,22 @@ test_ppu_emphasis_dims_the_other_channels(va_test_t *t)
 }
 
 static void
+test_ppu_data_port_while_rendering_steps_x_and_y(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	set_vram_addr(nes, 0x2000);
+	nes_write(nes, 0x2001, 0x18);
+	nes->ppu.scanline = 10;
+	nes->ppu.dot = 270; // no fetch or copy happens on the next few dots
+	(void)nes_read(nes, 0x2007);
+	VA_TEST_INT_EQ(t, nes->ppu.v, 0x3001); // coarse X and fine Y, not +1
+	nes_write(nes, 0x2001, 0x00);
+	(void)nes_read(nes, 0x2007);
+	VA_TEST_INT_EQ(t, nes->ppu.v, 0x3002); // rendering off: plain +1
+	nes_destroy(nes);
+}
+
+static void
 test_ppu_nametable_mirroring(va_test_t *t)
 {
 	nes_t *nes = console((rom_spec_t){1, 0, 0, 0}); // horizontal: $2000 = $2400, $2800 = $2C00
@@ -1857,6 +1873,7 @@ main(void)
 		VA_TEST_CASE(test_ppu_data_port_is_buffered),
 		VA_TEST_CASE(test_ppu_palette_mirrors_and_is_not_buffered),
 		VA_TEST_CASE(test_ppu_emphasis_dims_the_other_channels),
+		VA_TEST_CASE(test_ppu_data_port_while_rendering_steps_x_and_y),
 		VA_TEST_CASE(test_ppu_nametable_mirroring),
 		VA_TEST_CASE(test_ppu_pattern_tables_come_from_the_cartridge),
 		VA_TEST_CASE(test_ppu_vblank_and_nmi),

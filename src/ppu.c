@@ -136,6 +136,28 @@ notify_v(nes_ppu_t *p)
 	}
 }
 
+static void
+inc_x(nes_ppu_t *p);
+static void
+inc_y(nes_ppu_t *p);
+
+// The address step after a $2007 access. While the PPU is drawing, v is busy with the fetches, and the access
+// bumps coarse X and Y the way the line does instead of adding 1 or 32.
+static void
+advance_v(nes_ppu_t *p)
+{
+	if ((p->mask & RENDER_MASK) != 0 && (p->scanline < NES_SCREEN_H || p->scanline == PRE_RENDER))
+	{
+		inc_x(p);
+		inc_y(p);
+	}
+	else
+	{
+		p->v = (uint16_t)(p->v + ((p->ctrl & NES_CTRL_INC32) != 0 ? 32u : 1u));
+	}
+	notify_v(p);
+}
+
 #define RB_DELAY 4
 
 // A bit of the register bus that nothing refreshes with a 1 for about 600 ms (3.2 million dots) falls to 0.
@@ -208,8 +230,7 @@ nes_ppu_reg_read(nes_ppu_t *p, unsigned reg)
 			p->rb_addr = addr;
 			p->rb_delay = RB_DELAY;
 		}
-		p->v = (uint16_t)(p->v + ((p->ctrl & NES_CTRL_INC32) != 0 ? 32u : 1u));
-		notify_v(p);
+		advance_v(p);
 		break;
 	}
 	default:
@@ -279,8 +300,7 @@ nes_ppu_reg_write(nes_ppu_t *p, unsigned reg, uint8_t value)
 		break;
 	case 7:
 		nes_ppu_write(p, p->v, value);
-		p->v = (uint16_t)(p->v + ((p->ctrl & NES_CTRL_INC32) != 0 ? 32u : 1u));
-		notify_v(p);
+		advance_v(p);
 		break;
 	default:
 		break; // $2002 is read-only
