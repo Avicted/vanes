@@ -49,6 +49,11 @@ $(foreach v,$(VARIANTS),$(eval $(call VARIANT_RULES,$(v))))
 help:
 	@grep -hE '^## ' Makefile | sed -E 's/^## ([^:]+): (.*)/  \1\t\2/' | column -t -s "$$(printf '\t')"
 
+## game: build the Emberwatch NES game into build/game/emberwatch.nes (needs ca65/ld65, see game/Makefile)
+.PHONY: game
+game:
+	$(MAKE) -C game
+
 ## headless: build build/gcc/vanes-headless (no window, no raylib)
 .PHONY: headless
 headless: build/gcc/vanes-headless
