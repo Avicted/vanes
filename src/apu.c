@@ -239,17 +239,27 @@ dmc_restart(nes_dmc_t *d)
 	d->length = d->sample_length;
 }
 
+// The buffer is empty: ask the machine for a sample byte (the DMA halts the CPU, see nes.c).
 static void
 dmc_fetch(nes_apu_t *a)
 {
+	if (!a->dmc.buffer_full && a->dmc.length != 0)
+	{
+		a->dmc_request = true;
+	}
+}
+
+void
+nes_apu_dmc_complete(nes_apu_t *a)
+{
 	nes_dmc_t *d = &a->dmc;
+	a->dmc_request = false;
 	if (d->buffer_full || d->length == 0)
 	{
 		return;
 	}
 	d->buffer = a->read(a->read_ctx, d->addr);
 	d->buffer_full = true;
-	a->dmc_stall += 4;
 	d->addr = (uint16_t)((d->addr + 1u) | 0x8000u);
 	if (--d->length == 0)
 	{

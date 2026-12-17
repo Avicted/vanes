@@ -244,6 +244,69 @@ wav_close(wav_t *w)
 	return fclose(w->f) == 0;
 }
 
+// Blargg's text console writes ASCII tile numbers into nametable 0: copy the 32x30 screen out as text, one
+// row per line (rows are trimmed, blank tiles become spaces).
+static void
+screen_text(const nes_t *nes, char out[30][33])
+{
+	for (unsigned row = 0; row < 30; row++)
+	{
+		for (unsigned col = 0; col < 32; col++)
+		{
+			const uint8_t tile = nes->ppu.vram[row * 32 + col];
+			out[row][col] = (tile >= 0x20 && tile < 0x7F) ? (char)tile : ' ';
+		}
+		out[row][32] = '\0';
+		for (int i = 31; i >= 0 && out[row][i] == ' '; i--)
+		{
+			out[row][i] = '\0';
+		}
+	}
+}
+
+static bool
+screen_has(char text[30][33], const char *word)
+{
+	for (unsigned row = 0; row < 30; row++)
+	{
+		if (strstr(text[row], word) != NULL)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// For ROMs that only print on the screen: run to the end, then read the verdict off the text.
+static int
+screen_verdict(nes_t *nes)
+{
+	char text[30][33];
+	screen_text(nes, text);
+	int last = -1;
+	for (int row = 0; row < 30; row++)
+	{
+		if (text[row][0] != '\0')
+		{
+			last = row;
+		}
+	}
+	for (int row = 0; row <= last; row++)
+	{
+		printf("| %s\n", text[row]);
+	}
+	// The 2005 ROMs print only a code: $01 is a pass, any other $xx the number of the failed check.
+	if (screen_has(text, "Passed") || (last == 0 && strcmp(text[0], "$01") == 0))
+	{
+		return 0;
+	}
+	if (screen_has(text, "Failed") || screen_has(text, "Error") || (last == 0 && text[0][0] == '$'))
+	{
+		return 1;
+	}
+	return 3;
+}
+
 // Blargg's newer test ROMs report through PRG-RAM: $6001-$6003 hold DE B0 61 once the protocol is
 // live, $6000 is $80 while the test runs and the result code after it, and $6004 is a text message.
 static int
@@ -271,8 +334,8 @@ run_blargg(nes_t *nes, long max_frames)
 			return code == 0 ? 0 : 1;
 		}
 	}
-	fprintf(stderr, "blargg: no verdict after %ld frames (this ROM may report on screen instead)\n", max_frames);
-	return 3;
+	fprintf(stderr, "blargg: no $6000 verdict after %ld frames, reading the screen\n", max_frames);
+	return screen_verdict(nes);
 }
 
 int

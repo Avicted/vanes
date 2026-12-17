@@ -102,10 +102,11 @@ typedef struct nes_apu_s
 	bool odd;			 // the pulse and noise timers run on every second CPU cycle
 	uint32_t irq;		 // NES_IRQ_* bits asserted right now
 
-	// The DMC reads sample bytes through this and the stall is how many CPU cycles that cost.
+	// The DMC reads sample bytes through this. An empty buffer raises `dmc_request`; the machine halts the CPU,
+	// reads the byte (`nes_apu_dmc_complete`) and counts the cycles that costs.
 	uint8_t (*read)(void *ctx, uint16_t addr);
 	void *read_ctx;
-	unsigned dmc_stall;
+	bool dmc_request;
 
 	// Mixer and output chain.
 	float pulse_table[31];
@@ -118,6 +119,10 @@ typedef struct nes_apu_s
 	uint32_t head; // free-running write and read positions
 	uint32_t tail;
 } nes_apu_t;
+
+// Does the DMC's sample fetch that `dmc_request` asked for: reads the byte at the sample address.
+void
+nes_apu_dmc_complete(nes_apu_t *a);
 
 // `read` fetches DMC sample bytes. sample_rate is the output rate of the sample ring.
 void

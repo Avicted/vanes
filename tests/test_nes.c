@@ -1051,6 +1051,50 @@ test_oam_dma_copies_a_page_and_stalls(va_test_t *t)
 	nes_destroy(nes);
 }
 
+// A DMC fetch halts the CPU at a read: 3 or 4 cycles on top of the instruction, and the sample arrives.
+static void
+test_dmc_dma_steals_three_or_four_cycles(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes->ram[0x200] = 0xAD; // LDA $0000
+	nes->ram[0x201] = 0x00;
+	nes->ram[0x202] = 0x00;
+	nes->apu.dmc.length = 4;
+	nes->apu.dmc.addr = 0xC000;
+	unsigned seen[2] = {0, 0};
+	for (unsigned i = 0; i < 4; i++)
+	{
+		nes->cpu.pc = 0x200;
+		nes->cpu.cycles += i & 1u; // vary the parity the DMA starts on
+		nes->apu.dmc_request = true;
+		nes->apu.dmc.buffer_full = false;
+		const int cycles = nes_step(nes);
+		VA_TEST_TRUE(t, cycles == 7 || cycles == 8);
+		seen[cycles - 7]++;
+		VA_TEST_TRUE(t, !nes->apu.dmc_request);
+		VA_TEST_TRUE(t, nes->apu.dmc.buffer_full);
+	}
+	VA_TEST_INT_EQ(t, nes->apu.dmc.length, 0);
+	VA_TEST_TRUE(t, seen[0] > 0 && seen[1] > 0); // the cost depends on which cycle the CPU is on
+	nes_destroy(nes);
+}
+
+// During OAM DMA the DMC takes a get slot: two cycles more than the plain 513 or 514.
+static void
+test_dmc_dma_during_oam_dma_costs_two_cycles(va_test_t *t)
+{
+	nes_t *nes = console((rom_spec_t){1, 0, 0, 0});
+	nes->apu.dmc.length = 4;
+	nes->apu.dmc.addr = 0xC000;
+	nes->apu.dmc_request = true;
+	const uint64_t before = nes->cpu.cycles;
+	nes_write(nes, 0x4014, 0x02);
+	const uint64_t stall = nes->cpu.cycles - before;
+	VA_TEST_TRUE(t, stall == 515 || stall == 516);
+	VA_TEST_TRUE(t, nes->apu.dmc.buffer_full);
+	nes_destroy(nes);
+}
+
 static void
 test_controller_shift_order(va_test_t *t)
 {
@@ -1215,12 +1259,15 @@ test_apu_dmc_plays_a_sample_and_raises_its_irq(va_test_t *t)
 	nes_write(nes, 0x4013, 0x01); // 17 bytes
 	nes_write(nes, 0x4015, 0x10);
 	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x10, 0x10);
-	VA_TEST_INT_EQ(t, a->dmc.length, 16); // the first byte was fetched at once
-	VA_TEST_INT_EQ(t, a->dmc_stall, 4);
+	VA_TEST_TRUE(t, a->dmc_request); // the first byte is asked for at once, the machine fetches it
+	VA_TEST_INT_EQ(t, a->dmc.length, 17);
 	for (unsigned i = 0; i < 17 * 8 * 54 + 200; i++)
 	{
 		nes_apu_tick(a);
-		a->dmc_stall = 0;
+		if (a->dmc_request)
+		{
+			nes_apu_dmc_complete(a);
+		}
 	}
 	VA_TEST_INT_EQ(t, a->dmc.length, 0);
 	VA_TEST_INT_EQ(t, nes_read(nes, 0x4015) & 0x90, 0x80); // finished, IRQ flag up
@@ -1769,6 +1816,8 @@ main(void)
 		VA_TEST_CASE(test_ppu_vblank_clears_on_the_pre_render_line),
 		VA_TEST_CASE(test_ppu_frame_takes_29780_cycles),
 		VA_TEST_CASE(test_oam_dma_copies_a_page_and_stalls),
+		VA_TEST_CASE(test_dmc_dma_steals_three_or_four_cycles),
+		VA_TEST_CASE(test_dmc_dma_during_oam_dma_costs_two_cycles),
 		VA_TEST_CASE(test_controller_shift_order),
 		VA_TEST_CASE(test_apu_length_table),
 		VA_TEST_CASE(test_apu_frame_counter_raises_and_clears_its_irq),

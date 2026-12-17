@@ -69,10 +69,19 @@ blob is raw struct copies, so it only loads into the same build; the cart's `sta
 Real games that boot and play headless: SMB3, SMB2 Lost Levels. Out of scope so far: MMC5, VRC2/4/6, the unstable
 opcodes, open bus decay (`ppu_open_bus` #3), MMC3 rev A, player 2 from a second gamepad.
 
-Suggested next, in this order:
-1. Step 5, APU accuracy (DMC DMA cost, `$4017` delay).
-2. The rest of step 3 (`$2007` and OAM reads while rendering, open bus decay, emphasis bits) when a ROM needs it:
-   none of the ROMs run so far exercise them. Candidates: `blargg_ppu_tests_2005.09.15b`, `oam_stress`, `ppu_open_bus`.
+DMC DMA is now a request (`apu.dmc_request`) served on the bus: `dmc_dma` in `src/nes.c` halts the CPU at its next
+read cycle (a write makes it wait), repeats the CPU's read on the halt, dummy and alignment cycles (controllers see
+those as one read), then does the get: 3 or 4 stolen cycles. During OAM DMA it takes a get slot and costs 2. The CPU
+exposes the cycle's bus access as `access_addr/write/real`. `vanes-headless --blargg` now reads the screen text when
+there is no `$6000` verdict (`Passed`, `Failed`, or the 2005 ROMs' `$01`).
+Passing: `dma_4016_read`, `dma_2007_write`, `read_write_2007`, `dma_2007_read` (CRC 5E3DF9C4 is one of the two valid).
+Open:
+- `sprdma_and_dmc_dma{,_512}` fail: the table has a 532 spike at T+0C in the 512 variant, so the OAM/DMC overlap edge
+  cases (DMC at the start and end of OAM DMA) are wrong. I had no reference for the expected values.
+- `double_2007_read` needs the PPU's back-to-back `$2007` read quirk (not DMC related).
+- `blargg_apu_2005` 09, 10, 11 fail (`$4017` write delay and reset timing). 01 to 08 pass.
+- `dmc_tests` report by sound only, so they cannot be checked headless.
+Next: those, then the PPU leftovers (`$2007` and OAM reads while rendering, open bus decay, emphasis bits).
 
 ## What's next
 Each step keeps `make test asan analyze format-check nestest` green.
