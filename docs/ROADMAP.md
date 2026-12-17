@@ -74,14 +74,26 @@ read cycle (a write makes it wait), repeats the CPU's read on the halt, dummy an
 those as one read), then does the get: 3 or 4 stolen cycles. During OAM DMA it takes a get slot and costs 2. The CPU
 exposes the cycle's bus access as `access_addr/write/real`. `vanes-headless --blargg` now reads the screen text when
 there is no `$6000` verdict (`Passed`, `Failed`, or the 2005 ROMs' `$01`).
-Passing: `dma_4016_read`, `dma_2007_write`, `read_write_2007`, `dma_2007_read` (CRC 5E3DF9C4 is one of the two valid).
+Passing: `dma_4016_read`, `dma_2007_write`, `read_write_2007`, `dma_2007_read` (CRC 5E3DF9C4 is one of the two valid),
+`double_2007_read` (the `$2007` buffer refill lands `RB_DELAY` = 4 dots after the read, CRC 85CFD627), and
+`blargg_apu_2005` 01 to 11 (halt flag and length reload writes land after the next cycle's length clock, see
+`halt_pending`/`reload_pending`; the power-up frame counter starts at 7, the ROM accepts 6 to 8).
 Open:
-- `sprdma_and_dmc_dma{,_512}` fail: the table has a 532 spike at T+0C in the 512 variant, so the OAM/DMC overlap edge
-  cases (DMC at the start and end of OAM DMA) are wrong. I had no reference for the expected values.
-- `double_2007_read` needs the PPU's back-to-back `$2007` read quirk (not DMC related).
-- `blargg_apu_2005` 09, 10, 11 fail (`$4017` write delay and reset timing). 01 to 08 pass.
-- `dmc_tests` report by sound only, so they cannot be checked headless.
-Next: those, then the PPU leftovers (`$2007` and OAM reads while rendering, open bus decay, emphasis bits).
+- `sprdma_and_dmc_dma{,_512}` fail. Reference tables (from the pinky/AprNes reports; CRC FBADA48D and F1A58F55):
+  time=0:   527 528 527 528 527 526 525 526 525 526 525 526 525 526 525 526
+  time=512: 525 526 525 526 524 525 526 527 527 528 526 527 527 528 527 528
+  Ours: 528 x5 then 526 x11, and `526 526 526 526 526 526 526 528 528 528 526 528 532 528 528 528`.
+  The ROM (koute/pinky `nes-testsuite/roms/sprdma_and_dmc_dma/source`, `common/dma_timing.inc`) starts a one-byte
+  DMC sample at the slowest rate, delays so that its next fetch falls T cycles around the `$4014` write, and times the
+  region with the DMC timer, so every stolen cycle counts. Our trace shows the fetch landing inside the OAM DMA in
+  every row. Working back from the tables, the real OAM DMA length with the DMC inside is 515 for every row at time=0
+  (a flat +2 for odd start parity, +1 for even), and near the end (time=512) +1,+1,0 (odd start) and +2,+2,+1 (even
+  start), so the cost is not a flat 2. Tried and rejected: sprite read/write locked to get/put parity (current, +2
+  always), free-running alternation after the first get (+1 on even starts, right for odd), and an extra idle cycle
+  keyed on the request's arrival parity (the request always arrives on the same parity, so it changes nothing).
+  Likely the real rule involves where the alignment cycle at the start of an even-start DMA goes.
+- `blargg_apu_2005` and `dmc_tests` report by screen or sound; `dmc_tests` cannot be checked headless.
+Next: the open ROM, then the PPU leftovers (`$2007` and OAM reads while rendering, open bus decay, emphasis bits).
 
 ## What's next
 Each step keeps `make test asan analyze format-check nestest` green.
