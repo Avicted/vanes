@@ -92,6 +92,11 @@ Open:
   always), free-running alternation after the first get (+1 on even starts, right for odd), and an extra idle cycle
   keyed on the request's arrival parity (the request always arrives on the same parity, so it changes nothing).
   Likely the real rule involves where the alignment cycle at the start of an even-start DMA goes.
+  Also tried: `oam_dma` is now one cycle loop where any DMA cycle counts toward the DMC's halt and dummy (`dma_cycle`,
+  `dmc_wait`), the DMC get goes ahead of the copy once both are served. Same table as before, and the result does not
+  change for any initial wait of 0 to 3 (pending at `$4014` or raised mid-copy), so the wait is not what differs.
+  Our rows never alternate with the start parity (the reference's do, 527/528), so look at how the ROM's timed region
+  and its start parity interact with our `$4014` write cycle (halt/alignment accounting) before touching the DMC rule.
 - `blargg_apu_2005` and `dmc_tests` report by screen or sound; `dmc_tests` cannot be checked headless.
 Next: the open ROM, then the PPU leftovers (`$2007` and OAM reads while rendering, open bus decay, emphasis bits).
 
