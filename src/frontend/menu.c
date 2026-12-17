@@ -53,6 +53,7 @@ typedef enum
 	IT_CROP_TB,
 	IT_CROP_LR,
 	IT_CRT,
+	IT_CRT_CURVE,
 	IT_SMOOTH,
 	IT_PALETTE,
 	IT_PAL_BUILTIN,
@@ -401,7 +402,8 @@ build_items(menu_t *m, const app_t *app)
 		add(m, IT_PAR, 0, "Pixel aspect: < %s >", cfg->par87 ? "8:7 (TV)" : "square");
 		add(m, IT_CROP_TB, 0, "Hide top and bottom 8 lines: < %s >", on_off(cfg->crop_tb));
 		add(m, IT_CROP_LR, 0, "Hide left and right 8 columns: < %s >", on_off(cfg->crop_lr));
-		add(m, IT_CRT, 0, "Scanline shader: < %s >", on_off(cfg->crt));
+		add(m, IT_CRT, 0, "CRT shader: < %s >", on_off(cfg->crt));
+		add(m, IT_CRT_CURVE, 0, "CRT curved glass: < %s >", on_off(cfg->crt_curve));
 		add(m, IT_SMOOTH, 0, "Smooth filter: < %s >", on_off(cfg->smooth));
 		add(m, IT_PALETTE, 0, "Palette: %s", cfg->palette[0] != '\0' ? base_name(cfg->palette) : "built-in");
 		add(m, IT_BACK, 0, "Back");
@@ -419,11 +421,11 @@ build_items(menu_t *m, const app_t *app)
 		{
 			if (m->capture == b)
 			{
-				add(m, IT_BINDING, b, "%-7s press a key or a pad button (Esc cancels)", button_names[b]);
+				add(m, IT_BINDING, b, "%s: press a key or a pad button (Esc cancels)", button_names[b]);
 			}
 			else
 			{
-				add(m, IT_BINDING, b, "%-7s key: %-9s pad: %s", button_names[b], key_name(cfg->key[p][b]),
+				add(m, IT_BINDING, b, "%s:   key %s   pad %s", button_names[b], key_name(cfg->key[p][b]),
 					pad_button_name(cfg->pad[p][b]));
 			}
 		}
@@ -528,15 +530,14 @@ read_nav(void)
 static int
 font_size(void)
 {
-	const int fs = GetScreenHeight() / 28;
-	return fs < 10 ? 10 : fs > 26 ? 26 : fs;
+	return ui_px();
 }
 
 static int
 visible_rows(void)
 {
 	const int fs = font_size();
-	const int rows = (GetScreenHeight() - 4 * fs - 3 * fs) / (fs * 3 / 2);
+	const int rows = (GetScreenHeight() - 10 * fs) / (fs * 3 / 2);
 	return rows < 1 ? 1 : rows;
 }
 
@@ -564,7 +565,7 @@ go_back(menu_t *m, app_t *app)
 static void
 apply_volume(const settings_t *cfg)
 {
-	SetMasterVolume(cfg->mute ? 0.0f : (float)cfg->volume / 10.0f);
+	audio_set_volume(cfg);
 }
 
 static void
@@ -718,6 +719,10 @@ activate(menu_t *m, app_t *app, const item_t *it, int dir)
 		break;
 	case IT_CRT:
 		cfg->crt = !cfg->crt;
+		app->cfg_dirty = true;
+		break;
+	case IT_CRT_CURVE:
+		cfg->crt_curve = !cfg->crt_curve;
 		app->cfg_dirty = true;
 		break;
 	case IT_SMOOTH:
@@ -914,7 +919,7 @@ static void
 fit_tail(const char *text, int fs, int maxw, char *out, size_t cap)
 {
 	const char *p = text;
-	while (*p != '\0' && MeasureText(p, fs) + (p == text ? 0 : MeasureText("...", fs)) > maxw)
+	while (*p != '\0' && ui_measure(p, fs, false) + (p == text ? 0 : ui_measure("...", fs, false)) > maxw)
 	{
 		p++;
 	}
@@ -929,20 +934,18 @@ menu_draw(menu_t *m, const app_t *app)
 	const int fs = font_size();
 	const int row = fs * 3 / 2;
 	const int pad = fs;
-	DrawRectangle(0, 0, w, h, Fade(BLACK, 0.82f));
+	DrawRectangle(0, 0, w, h, Fade((Color){8, 9, 14, 255}, 0.86f));
 
-	char title[PATH_CAP];
 	if (top(m)->page == PG_BROWSER)
 	{
 		char tail[PATH_CAP];
 		fit_tail(m->dir, fs, w - 2 * pad, tail, sizeof tail);
-		DrawText(page_title(m), pad, pad, fs * 3 / 2, RAYWHITE);
-		DrawText(tail, pad, pad + row + fs / 2, fs, GRAY);
+		ui_text(page_title(m), pad, pad, fs * 3 / 2, UI_TEXT, true);
+		ui_text(tail, pad, pad + row + fs / 2, fs, UI_DIM, false);
 	}
 	else
 	{
-		snprintf(title, sizeof title, "%s", page_title(m));
-		DrawText(title, pad, pad, fs * 3 / 2, RAYWHITE);
+		ui_text(page_title(m), pad, pad, fs * 3 / 2, UI_TEXT, true);
 	}
 
 	const int rows = visible_rows();
@@ -956,15 +959,16 @@ menu_draw(menu_t *m, const app_t *app)
 		const int y = y0 + i * row;
 		if (sel)
 		{
-			DrawRectangle(pad / 2, y - fs / 4, list_w + pad, row, Fade(SKYBLUE, 0.35f));
+			ui_panel(pad / 2, y - fs / 4, list_w + pad, row, Fade(UI_ACCENT, 0.22f));
+			DrawRectangle(pad / 2, y - fs / 4 + row / 5, fs / 6, row - 2 * (row / 5), UI_ACCENT);
 		}
 		char text[LABEL_CAP];
 		fit_tail(m->items[idx].label, fs, list_w - fs, text, sizeof text);
-		DrawText(text, pad, y, fs, sel ? WHITE : LIGHTGRAY);
+		ui_text(text, pad + fs / 3, y, fs, sel ? UI_TEXT : UI_DIM, sel);
 	}
 	if (m->scroll + rows < m->count)
 	{
-		DrawText("...", pad, y0 + rows * row, fs, GRAY);
+		ui_text("\xE2\x80\xA6", pad + fs / 3, y0 + rows * row, fs, UI_FAINT, false);
 	}
 
 	if (states)
@@ -972,7 +976,7 @@ menu_draw(menu_t *m, const app_t *app)
 		const int tx = w / 2 + pad;
 		const int tw = w - tx - pad;
 		const int th = tw * NES_SCREEN_H / NES_SCREEN_W;
-		DrawRectangle(tx, y0, tw, th, Fade(DARKGRAY, 0.5f));
+		ui_panel(tx, y0, tw, th, Fade(UI_PANEL, 0.9f));
 		if (m->thumb_slot == app->slot)
 		{
 			DrawTexturePro(m->thumb, (Rectangle){0, 0, (float)m->thumb.width, (float)m->thumb.height},
@@ -980,22 +984,25 @@ menu_draw(menu_t *m, const app_t *app)
 		}
 		else
 		{
-			DrawText("no picture", tx + fs, y0 + th / 2 - fs / 2, fs, GRAY);
+			ui_text("no picture", tx + fs, y0 + th / 2 - fs / 2, fs, UI_FAINT, false);
 		}
 	}
 
 	// The bottom lines: how to drive the menu, and on the first page the keys of the game itself.
 	const settings_t *cfg = &app->cfg;
 	char keys[256];
-	snprintf(keys, sizeof keys, "Pad 1: A=%s B=%s Start=%s Select=%s   R reset  P pause  F5/F9 save/load  [ ] slot",
+	snprintf(keys, sizeof keys,
+			 "Pad 1:  A %s   B %s   Start %s   Select %s        R reset   P pause   F5 / F9 save / load   [ ] slot",
 			 key_name(cfg->key[0][0]), key_name(cfg->key[0][1]), key_name(cfg->key[0][3]), key_name(cfg->key[0][2]));
 	char keys2[256];
 	snprintf(keys2, sizeof keys2,
-			 "Tab fast-forward  Backspace rewind  F3 speed  F11 fullscreen  F12 screenshot  O open");
+			 "Tab fast-forward   Backspace rewind   F3 speed   F11 fullscreen   F12 screenshot   O open");
+	const int small = fs * 5 / 6;
 	if (top(m)->page == PG_MAIN)
 	{
-		DrawText(keys, pad, h - 4 * fs, fs, GRAY);
-		DrawText(keys2, pad, h - 4 * fs + row, fs, GRAY);
+		ui_text(keys, pad, h - 5 * fs, small, UI_DIM, false);
+		ui_text(keys2, pad, h - 5 * fs + row, small, UI_DIM, false);
 	}
-	DrawText("Up/Down: move   Enter: select   Left/Right: change   Esc: back", pad, h - 2 * fs, fs, DARKGRAY);
+	ui_text("Up / Down  move      Enter  select      Left / Right  change      Esc  back", pad, h - 2 * fs, small,
+			UI_FAINT, false);
 }

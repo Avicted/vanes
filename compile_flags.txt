@@ -13,3 +13,4 @@
 -Wstrict-prototypes
 -Wmissing-prototypes
 -Wdouble-promotion
+-Ibuild/gen

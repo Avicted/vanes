@@ -48,8 +48,11 @@ is player 1 and the second player 2 (d-pad or left stick, east = A, south or wes
 mid-game. Other keys: `R` reset, `P` pause, `F5` save state, `F9` load state, `[` and `]` pick the state slot (0 to 9;
 slot 0 is `<rom>.state`, the others `<rom>.stateN`), hold `Tab` (or R1/R2) to fast-forward, hold `Backspace` (or
 L1/L2) to rewind about 10 seconds, `F3` frame rate, `F11` or `Alt+Enter` fullscreen, `F12` screenshot (next to the ROM, or in
-`shots_dir`). Video options: integer, fit or stretch scaling, 8:7 pixel aspect, overscan crop, a scanline shader,
-a smooth filter and a `.pal` palette file. Without a sound device it runs silently at 60 frames a second.
+`shots_dir`). Video options: integer, fit or stretch scaling, 8:7 pixel aspect, overscan crop, a CRT shader (curved glass, beam-width scanlines, aperture grille, glow, vignette; the curvature
+can be turned off), a smooth filter and a `.pal` palette file. The UI is set in Inter (SIL OFL, `third_party/fonts`).
+Frames are paced by vsync: on a 60, 120, 180 or 240 Hz monitor one console frame is shown every n-th vblank, and the
+sound follows the picture through a resampler that nudges its rate by up to 0.5 %; on other monitors a timer paces
+the frames at 60.10 Hz. F3 shows the frame rate and which of the two is in use.
 
 `vanes-headless ROM.nes` prints what the cartridge is. `--steps N` runs N instructions.
 `--frames N` runs N frames, prints a `va_hash` fingerprint of the last picture, and `--ppm out.ppm` also

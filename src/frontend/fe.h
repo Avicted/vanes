@@ -28,7 +28,8 @@ typedef struct settings_s
 	bool par87;				// 8:7 pixel aspect ratio, like a TV
 	bool crop_tb;			// hide the top and bottom 8 lines (overscan)
 	bool crop_lr;			// hide the left and right 8 columns
-	bool crt;				// scanline shader
+	bool crt;				// CRT shader
+	bool crt_curve;			// curved glass in the CRT shader
 	bool smooth;			// bilinear instead of nearest-neighbour
 	char palette[PATH_CAP]; // a .pal file; empty is the built-in palette
 	int volume;				// 0..10
@@ -109,7 +110,28 @@ void
 draw_toast(toast_t *toast);
 
 void
-draw_centered(const char *text, int size, int y, Color color);
+draw_centered(const char *text, int size, int y, Color color, bool bold);
+
+// The UI font (Inter, built into the binary), rasterised at the exact pixel size so it stays sharp.
+#define UI_PANEL  ((Color){16, 18, 26, 224})
+#define UI_ACCENT ((Color){92, 156, 255, 255})
+#define UI_TEXT	  ((Color){236, 239, 246, 255})
+#define UI_DIM	  ((Color){150, 158, 176, 255})
+#define UI_FAINT  ((Color){104, 112, 130, 255})
+
+// A text size that follows the window height.
+int
+ui_px(void);
+
+void
+ui_text(const char *text, int x, int y, int px, Color color, bool bold);
+
+int
+ui_measure(const char *text, int px, bool bold);
+
+// A rounded translucent rectangle.
+void
+ui_panel(int x, int y, int w, int h, Color color);
 
 void
 video_init(void);
@@ -128,6 +150,28 @@ update_picture(const nes_t *nes, uint8_t *rgba, Texture2D tex);
 // Draws the texture into the window by the scale, aspect, crop, filter and shader settings.
 void
 draw_picture(Texture2D tex, const settings_t *cfg);
+
+// audio.c: the sound card. The picture sets the pace; the sound follows it.
+bool
+audio_init(const settings_t *cfg);
+
+void
+audio_set_volume(const settings_t *cfg);
+
+void
+audio_close(void);
+
+// Moves the frame the console just ran into the sound card's buffer.
+void
+audio_feed(nes_t *nes);
+
+// Samples waiting in the buffer, and how many were missing when the sound card asked (the F3 overlay).
+void
+audio_stats(unsigned *fill, unsigned *underruns);
+
+// Throws the console's pending samples away (fast-forward, rewind).
+void
+audio_discard(nes_t *nes);
 
 // input.c: the keyboard and gamepads as NES buttons for a player (0 or 1).
 uint8_t
