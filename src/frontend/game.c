@@ -8,13 +8,36 @@
 
 #define REWIND_STATES 300 // every other frame: about 10 seconds
 
+const char *
+path_base(const char *path)
+{
+	const char *slash = strrchr(path, '/');
+	return slash != NULL ? slash + 1 : path;
+}
+
+void
+path_dir(const char *path, char *out, size_t cap)
+{
+	const char *slash = strrchr(path, '/');
+	if (slash == NULL)
+	{
+		snprintf(out, cap, ".");
+	}
+	else if (slash == path)
+	{
+		snprintf(out, cap, "/");
+	}
+	else
+	{
+		snprintf(out, cap, "%.*s", (int)(slash - path), path);
+	}
+}
+
 // "dir/Game (USA).nes" -> "Game (USA)"
 static void
 rom_title(const char *path, char *out, size_t cap)
 {
-	const char *base = strrchr(path, '/');
-	base = base ? base + 1 : path;
-	snprintf(out, cap, "%.255s", base);
+	snprintf(out, cap, "%.255s", path_base(path));
 	char *dot = strrchr(out, '.');
 	if (dot && dot != out)
 	{
@@ -46,13 +69,19 @@ rewind_reset(rewind_t *rw)
 	rw->tick = 0;
 }
 
-// Sizes the ring for the game that was just opened (no ring when rewind is off or memory is short).
 void
-rewind_init(rewind_t *rw, const nes_t *nes, bool enabled)
+rewind_free(rewind_t *rw)
 {
 	free(rw->buf);
 	rw->buf = NULL;
 	rw->cap = 0;
+}
+
+// Sizes the ring for the game that was just opened (no ring when rewind is off or memory is short).
+void
+rewind_init(rewind_t *rw, const nes_t *nes, bool enabled)
+{
+	rewind_free(rw);
 	rw->size = nes_state_size(nes);
 	if (enabled)
 	{
@@ -129,12 +158,7 @@ game_open(app_t *app, const char *path)
 	rewind_init(&app->rewind, nes, app->cfg.rewind);
 
 	config_add_recent(&app->cfg, game->rom);
-	snprintf(app->cfg.last_dir, sizeof app->cfg.last_dir, "%s", game->rom);
-	char *slash = strrchr(app->cfg.last_dir, '/');
-	if (slash != NULL)
-	{
-		*(slash == app->cfg.last_dir ? slash + 1 : slash) = '\0';
-	}
+	path_dir(game->rom, app->cfg.last_dir, sizeof app->cfg.last_dir);
 	app->cfg_dirty = true;
 	return true;
 }

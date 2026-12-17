@@ -183,13 +183,6 @@ on_off(bool v)
 	return v ? "On" : "Off";
 }
 
-static const char *
-base_name(const char *path)
-{
-	const char *slash = strrchr(path, '/');
-	return slash != NULL ? slash + 1 : path;
-}
-
 // ---- opening and closing ------------------------------------------------------------------------------------
 
 static void
@@ -379,7 +372,7 @@ build_items(menu_t *m, const app_t *app)
 	case PG_RECENT:
 		for (int i = 0; i < cfg->recent_count; i++)
 		{
-			add(m, IT_RECENT_ROM, i, "%s", base_name(cfg->recent[i]));
+			add(m, IT_RECENT_ROM, i, "%s", path_base(cfg->recent[i]));
 		}
 		if (cfg->recent_count == 0)
 		{
@@ -405,7 +398,7 @@ build_items(menu_t *m, const app_t *app)
 		add(m, IT_CRT, 0, "CRT shader: < %s >", on_off(cfg->crt));
 		add(m, IT_CRT_CURVE, 0, "CRT curved glass: < %s >", on_off(cfg->crt_curve));
 		add(m, IT_SMOOTH, 0, "Smooth filter: < %s >", on_off(cfg->smooth));
-		add(m, IT_PALETTE, 0, "Palette: %s", cfg->palette[0] != '\0' ? base_name(cfg->palette) : "built-in");
+		add(m, IT_PALETTE, 0, "Palette: %s", cfg->palette[0] != '\0' ? path_base(cfg->palette) : "built-in");
 		add(m, IT_BACK, 0, "Back");
 		break;
 	case PG_INPUT:
@@ -478,19 +471,6 @@ page_title(const menu_t *m)
 
 // ---- input ----------------------------------------------------------------------------------------------------
 
-static bool
-pad_pressed(int button)
-{
-	for (int i = 0; i < 4; i++)
-	{
-		if (IsGamepadAvailable(i) && IsGamepadButtonPressed(i, button))
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
 // The left stick as four buttons: true on the frame it crosses the threshold.
 static bool
 stick_edge(int axis, float sign, bool *was)
@@ -510,14 +490,15 @@ read_nav(void)
 {
 	static bool sx_left, sx_right, sy_up, sy_down;
 	nav_t n;
-	n.up = IsKeyPressed(KEY_UP) || IsKeyPressedRepeat(KEY_UP) || pad_pressed(GAMEPAD_BUTTON_LEFT_FACE_UP);
-	n.down = IsKeyPressed(KEY_DOWN) || IsKeyPressedRepeat(KEY_DOWN) || pad_pressed(GAMEPAD_BUTTON_LEFT_FACE_DOWN);
-	n.left = IsKeyPressed(KEY_LEFT) || IsKeyPressedRepeat(KEY_LEFT) || pad_pressed(GAMEPAD_BUTTON_LEFT_FACE_LEFT);
-	n.right = IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT) || pad_pressed(GAMEPAD_BUTTON_LEFT_FACE_RIGHT);
-	n.ok = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || pad_pressed(GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) ||
-		   pad_pressed(GAMEPAD_BUTTON_MIDDLE_RIGHT);
-	n.back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACKSPACE) || pad_pressed(GAMEPAD_BUTTON_RIGHT_FACE_DOWN) ||
-			 pad_pressed(GAMEPAD_BUTTON_MIDDLE);
+	n.up = IsKeyPressed(KEY_UP) || IsKeyPressedRepeat(KEY_UP) || input_pad_pressed(GAMEPAD_BUTTON_LEFT_FACE_UP);
+	n.down = IsKeyPressed(KEY_DOWN) || IsKeyPressedRepeat(KEY_DOWN) || input_pad_pressed(GAMEPAD_BUTTON_LEFT_FACE_DOWN);
+	n.left = IsKeyPressed(KEY_LEFT) || IsKeyPressedRepeat(KEY_LEFT) || input_pad_pressed(GAMEPAD_BUTTON_LEFT_FACE_LEFT);
+	n.right =
+		IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT) || input_pad_pressed(GAMEPAD_BUTTON_LEFT_FACE_RIGHT);
+	n.ok = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) ||
+		   input_pad_pressed(GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) || input_pad_pressed(GAMEPAD_BUTTON_MIDDLE_RIGHT);
+	n.back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACKSPACE) ||
+			 input_pad_pressed(GAMEPAD_BUTTON_RIGHT_FACE_DOWN) || input_pad_pressed(GAMEPAD_BUTTON_MIDDLE);
 	n.page_up = IsKeyPressed(KEY_PAGE_UP);
 	n.page_down = IsKeyPressed(KEY_PAGE_DOWN);
 	n.up = stick_edge(GAMEPAD_AXIS_LEFT_Y, -1.0f, &sy_up) || n.up;
@@ -528,15 +509,9 @@ read_nav(void)
 }
 
 static int
-font_size(void)
-{
-	return ui_px();
-}
-
-static int
 visible_rows(void)
 {
-	const int fs = font_size();
+	const int fs = ui_px();
 	const int rows = (GetScreenHeight() - 10 * fs) / (fs * 3 / 2);
 	return rows < 1 ? 1 : rows;
 }
@@ -560,12 +535,6 @@ go_back(menu_t *m, app_t *app)
 	m->scroll = 0;
 	m->capture = -1;
 	thumb_clear(m);
-}
-
-static void
-apply_volume(const settings_t *cfg)
-{
-	audio_set_volume(cfg);
 }
 
 static void
@@ -697,7 +666,7 @@ activate(menu_t *m, app_t *app, const item_t *it, int dir)
 		if (enter)
 		{
 			// Save needs the picture, which the main loop owns: ask it to do the save after the menu closes.
-			app->pending_state = it->id == IT_SAVE ? 1 : 2;
+			app->pending_state = it->id == IT_SAVE ? STATE_SAVE : STATE_LOAD;
 			menu_close(m, app);
 		}
 		break;
@@ -732,13 +701,14 @@ activate(menu_t *m, app_t *app, const item_t *it, int dir)
 	case IT_PALETTE:
 		if (enter)
 		{
-			const char *start = cfg->palette[0] != '\0' ? cfg->palette : cfg->last_dir;
 			char start_dir[PATH_CAP];
-			snprintf(start_dir, sizeof start_dir, "%s", start);
-			char *slash = strrchr(start_dir, '/');
-			if (cfg->palette[0] != '\0' && slash != NULL)
+			if (cfg->palette[0] != '\0')
 			{
-				*slash = '\0';
+				path_dir(cfg->palette, start_dir, sizeof start_dir);
+			}
+			else
+			{
+				snprintf(start_dir, sizeof start_dir, "%s", cfg->last_dir);
 			}
 			browse_start(m, app, BROWSE_PAL, start_dir);
 		}
@@ -770,20 +740,18 @@ activate(menu_t *m, app_t *app, const item_t *it, int dir)
 		}
 		break;
 	case IT_VOLUME:
-		cfg->volume = cfg->volume + step < 0 ? 0 : cfg->volume + step > 10 ? 10 : cfg->volume + step;
+		cfg->volume = clamp_int_to(cfg->volume + step, 0, 10);
 		cfg->mute = false;
-		apply_volume(cfg);
+		audio_set_volume(cfg);
 		app->cfg_dirty = true;
 		break;
 	case IT_MUTE:
 		cfg->mute = !cfg->mute;
-		apply_volume(cfg);
+		audio_set_volume(cfg);
 		app->cfg_dirty = true;
 		break;
 	case IT_FF_SPEED:
-		cfg->ff_speed = cfg->ff_speed + step < FF_MIN	? FF_MIN
-						: cfg->ff_speed + step > FF_MAX ? FF_MAX
-														: cfg->ff_speed + step;
+		cfg->ff_speed = clamp_int_to(cfg->ff_speed + step, FF_MIN, FF_MAX);
 		app->cfg_dirty = true;
 		break;
 	case IT_REWIND:
@@ -797,6 +765,22 @@ activate(menu_t *m, app_t *app, const item_t *it, int dir)
 	}
 }
 
+// Keys the main loop already uses; binding one to a button would fire both.
+static bool
+key_is_reserved(int key)
+{
+	static const int reserved[] = {KEY_P,  KEY_R,	KEY_O,	 KEY_F3,		KEY_F5,			  KEY_F8,
+								   KEY_F9, KEY_F11, KEY_TAB, KEY_BACKSPACE, KEY_LEFT_BRACKET, KEY_RIGHT_BRACKET};
+	for (size_t i = 0; i < sizeof reserved / sizeof reserved[0]; i++)
+	{
+		if (reserved[i] == key)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 static void
 update_capture(menu_t *m, app_t *app)
 {
@@ -806,6 +790,10 @@ update_capture(menu_t *m, app_t *app)
 	if (key == KEY_ESCAPE)
 	{
 		m->capture = -1;
+	}
+	else if (key != 0 && key_is_reserved(key))
+	{
+		toast_show(&app->toast, "that key is used by the emulator");
 	}
 	else if (key != 0)
 	{
@@ -931,7 +919,7 @@ menu_draw(menu_t *m, const app_t *app)
 {
 	const int w = GetScreenWidth();
 	const int h = GetScreenHeight();
-	const int fs = font_size();
+	const int fs = ui_px();
 	const int row = fs * 3 / 2;
 	const int pad = fs;
 	DrawRectangle(0, 0, w, h, Fade((Color){8, 9, 14, 255}, 0.86f));
@@ -996,7 +984,7 @@ menu_draw(menu_t *m, const app_t *app)
 			 key_name(cfg->key[0][0]), key_name(cfg->key[0][1]), key_name(cfg->key[0][3]), key_name(cfg->key[0][2]));
 	char keys2[256];
 	snprintf(keys2, sizeof keys2,
-			 "Tab fast-forward   Backspace rewind   F3 speed   F11 fullscreen   F12 screenshot   O open");
+			 "Tab fast-forward   Backspace rewind   F3 speed   F11 fullscreen   F8 screenshot   O open");
 	const int small = fs * 5 / 6;
 	if (top(m)->page == PG_MAIN)
 	{

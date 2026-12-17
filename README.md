@@ -5,24 +5,17 @@ An NES emulator in C11, built as a showcase for the single-header libraries in
 `third_party/va/` (see `third_party/va/VERSION` for the commit); `make vendor` refreshes them from
 `../va_c_libs`.
 
-Status: milestones 1 to 4 of 5 are done; the last one (accuracy and frontend polish) is largely done, see
-`docs/ROADMAP.md`. The cartridge loader (iNES and NES 2.0), NROM, a cycle-counted 6502 with the
-stable undocumented opcodes (`make nestest` passes), the PPU (backgrounds, sprites, scrolling, sprite-0
-hit, OAM DMA), the controllers, the APU (pulse, triangle, noise, DMC, frame counter and IRQs, mixed and
-filtered to 48 kHz) and a raylib window with sound work. Mappers 0 (NROM), 1 (MMC1, with the back-to-back write filter and the PRG-RAM disable bit), 2 (UxROM), 3 (CNROM),
-4 (MMC3 with its scanline IRQ), 7 (AxROM), 9 (MMC2), 10 (MMC4), 11 (Color Dreams), 34 (BNROM and NINA-001), 40 (the
-NTDEC SMB2 pirate board), 66 (GxROM), 69 (Sunsoft FME-7, without the 5B sound), 71 (Camerica), 79 (NINA-03/06),
-180 and 206 (Namco 108) are implemented, and battery-backed PRG-RAM is saved to `<rom>.sav` on exit. Super Mario
-Bros. 3 (MMC3 status bar split) and SMB2 Lost Levels (mapper 40) play. MMC5 and the Konami VRC boards are not done.
+Status: all five milestones are done; `docs/ROADMAP.md` lists what passes and what is left. There is a cartridge
+loader (iNES and NES 2.0), a cycle-counted 6502 with the stable undocumented opcodes (`make nestest` passes), the PPU,
+the controllers, the APU (pulse, triangle, noise, DMC, frame counter and IRQs, mixed and filtered to 48 kHz) and a
+raylib window with sound. Mappers 0, 1 (MMC1), 2, 3, 4 (MMC3 with its scanline IRQ), 7, 9, 10, 11, 34, 40, 66, 69
+(without the 5B sound), 71, 79, 180 and 206 are implemented, and battery-backed PRG-RAM is saved to `<rom>.sav` on
+exit. Super Mario Bros. 3 (MMC3 status bar split) and SMB2 Lost Levels (mapper 40) play. MMC5 and the Konami VRC
+boards are not done.
 
-The CPU ticks the PPU and APU on every bus access (two PPU dots before the access, one after), so register
-reads and writes land on the right dot. It does the dummy reads of indexed, implied and branch cycles, polls
-interrupts a cycle before an instruction ends (CLI/SEI/PLP latency, NMI hijacking BRK and IRQ, branch and
-OAM DMA quirks), and passes `cpu_interrupts_v2`, `cpu_dummy_reads`, the branch timing ROMs, `instr_timing`
-`ppu_read_buffer` and all ten `ppu_vbl_nmi` ROMs (the `$2002`/NMI races at vblank, and the odd-frame skip).
-The PPU also passes `sprite_hit_tests` (all 11), `sprite_overflow_tests` (all 5, including the diagonal Y-byte bug),
-`oam_read`, `oam_stress` and `ppu_open_bus` (the register bus bits decay after about 600 ms). Colour emphasis is
-drawn, and a `$2007` access while rendering steps coarse X and Y like the hardware.
+The CPU ticks the PPU and APU on every bus access (two PPU dots before the access, one after), so register reads and
+writes land on the right dot. The blargg and nestest suites for the CPU, PPU, interrupts, sprites and DMA pass, except
+the few listed under "Open" in the roadmap.
 
 ## Build
 
@@ -47,7 +40,7 @@ right `Shift` = Select; player 2 `WASD`, `G` = B, `H` = A, `Y` = Start, `T` = Se
 is player 1 and the second player 2 (d-pad or left stick, east = A, south or west = B), also when plugged in
 mid-game. Other keys: `R` reset, `P` pause, `F5` save state, `F9` load state, `[` and `]` pick the state slot (0 to 9;
 slot 0 is `<rom>.state`, the others `<rom>.stateN`), hold `Tab` (or R1/R2) to fast-forward, hold `Backspace` (or
-L1/L2) to rewind about 10 seconds, `F3` frame rate, `F11` or `Alt+Enter` fullscreen, `F12` screenshot (next to the ROM, or in
+L1/L2) to rewind about 10 seconds, `F3` frame rate, `F11` or `Alt+Enter` fullscreen, `F8` screenshot (next to the ROM, or in
 `shots_dir`). Video options: integer, fit or stretch scaling, 8:7 pixel aspect, overscan crop, a CRT shader (curved glass, beam-width scanlines, aperture grille, glow, vignette; the curvature
 can be turned off), a smooth filter and a `.pal` palette file. The UI is set in Inter (SIL OFL, `third_party/fonts`).
 Frames are paced by vsync: on a 60, 120, 180 or 240 Hz monitor one console frame is shown every n-th vblank, and the

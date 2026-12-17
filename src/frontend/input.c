@@ -20,6 +20,32 @@ nth_gamepad(int n)
 	return -1;
 }
 
+bool
+input_pad_down(int button)
+{
+	for (int i = 0; i < MAX_PADS; i++)
+	{
+		if (IsGamepadAvailable(i) && IsGamepadButtonDown(i, button))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool
+input_pad_pressed(int button)
+{
+	for (int i = 0; i < MAX_PADS; i++)
+	{
+		if (IsGamepadAvailable(i) && IsGamepadButtonPressed(i, button))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 // The bound buttons of a gamepad plus its left stick as a d-pad. West counts as B too, for pads that label
 // the face buttons the other way round.
 static uint8_t

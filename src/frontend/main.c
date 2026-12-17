@@ -2,6 +2,7 @@
 // never sees raylib. With no argument it waits for a .nes file (the O key, or dropped on the window).
 #include "fe.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,8 +90,7 @@ pace_refresh(pace_t *p)
 		p->hz = GetMonitorRefreshRate(GetCurrentMonitor());
 		p->hz = p->hz > 0 ? p->hz : 60.0;
 	}
-	p->n = (int)(p->hz / NTSC_HZ + 0.5);
-	p->n = p->n < 1 ? 1 : p->n;
+	p->n = clamp_int_to((int)(p->hz / NTSC_HZ + 0.5), 1, INT_MAX);
 	p->locked = p->vsync && fabs(p->hz / p->n / NTSC_HZ - 1.0) < 0.015;
 }
 
@@ -148,32 +148,6 @@ wait_frame(double start)
 	}
 }
 
-static bool
-any_pad_down(int button)
-{
-	for (int i = 0; i < 4; i++)
-	{
-		if (IsGamepadAvailable(i) && IsGamepadButtonDown(i, button))
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
-static bool
-any_pad_pressed(int button)
-{
-	for (int i = 0; i < 4; i++)
-	{
-		if (IsGamepadAvailable(i) && IsGamepadButtonPressed(i, button))
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
 // "<dir>/<rom>-N.png" for the first N that is free; the dir is the screenshot folder, or the ROM's own.
 static void
 screenshot_path(const app_t *app, char *out, size_t cap)
@@ -185,13 +159,7 @@ screenshot_path(const app_t *app, char *out, size_t cap)
 	}
 	else
 	{
-		snprintf(dir, sizeof dir, "%s", app->game.rom);
-		char *slash = strrchr(dir, '/');
-		snprintf(dir, sizeof dir, "%.*s", slash != NULL ? (int)(slash - dir) : 0, app->game.rom);
-		if (dir[0] == '\0')
-		{
-			snprintf(dir, sizeof dir, slash != NULL ? "/" : ".");
-		}
+		path_dir(app->game.rom, dir, sizeof dir);
 	}
 	for (int n = 1; n < 10000; n++)
 	{
@@ -200,6 +168,18 @@ screenshot_path(const app_t *app, char *out, size_t cap)
 		{
 			return;
 		}
+	}
+}
+
+// Ends a frame that shows no game (the menu, the splash), and waits it out when vsync does not.
+static void
+present_idle(pace_t *p, double frame_start)
+{
+	pace_end_frame(p);
+	pace_refresh(p);
+	if (!p->vsync)
+	{
+		wait_frame(frame_start);
 	}
 }
 
@@ -274,9 +254,7 @@ draw_splash(const app_t *app)
 	ui_panel((w - card_w) / 2, y, card_w, shown * row + px, UI_PANEL);
 	for (int i = 0; i < shown; i++)
 	{
-		const char *slash = strrchr(app->cfg.recent[i], '/');
-		char line[PATH_CAP];
-		snprintf(line, sizeof line, "%s", slash != NULL ? slash + 1 : app->cfg.recent[i]);
+		const char *line = path_base(app->cfg.recent[i]);
 		const int ty = y + px / 2 + i * row + px / 8;
 		char key[4];
 		snprintf(key, sizeof key, "%d", i + 1);
@@ -352,7 +330,7 @@ main(int argc, char **argv)
 		{
 			menu_update(menu, &app);
 		}
-		else if (IsKeyPressed(KEY_ESCAPE) || any_pad_pressed(GAMEPAD_BUTTON_MIDDLE))
+		else if (IsKeyPressed(KEY_ESCAPE) || input_pad_pressed(GAMEPAD_BUTTON_MIDDLE))
 		{
 			menu_open(menu, &app);
 		}
@@ -372,18 +350,13 @@ main(int argc, char **argv)
 			}
 			menu_draw(menu, &app);
 			draw_toast(&app.toast);
-			pace_end_frame(&pace);
-			pace_refresh(&pace);
-			if (!pace.vsync)
-			{
-				wait_frame(frame_start);
-			}
+			present_idle(&pace, frame_start);
 			continue;
 		}
 
-		if (app.pending_state != 0 && app.game.nes != NULL)
+		if (app.pending_state != STATE_NONE && app.game.nes != NULL)
 		{
-			if (app.pending_state == 1)
+			if (app.pending_state == STATE_SAVE)
 			{
 				state_save(&app, &image);
 			}
@@ -392,7 +365,7 @@ main(int argc, char **argv)
 				state_load(&app);
 			}
 		}
-		app.pending_state = 0;
+		app.pending_state = STATE_NONE;
 
 		if (app.game.nes == NULL)
 		{
@@ -410,12 +383,7 @@ main(int argc, char **argv)
 			ClearBackground(BLACK);
 			draw_splash(&app);
 			draw_toast(&app.toast);
-			pace_end_frame(&pace);
-			pace_refresh(&pace);
-			if (!pace.vsync)
-			{
-				wait_frame(frame_start);
-			}
+			present_idle(&pace, frame_start);
 			continue;
 		}
 
@@ -456,11 +424,11 @@ main(int argc, char **argv)
 		}
 
 		rewinding = !app.paused && app.rewind.cap > 0 &&
-					(IsKeyDown(KEY_BACKSPACE) || any_pad_down(GAMEPAD_BUTTON_LEFT_TRIGGER_1) ||
-					 any_pad_down(GAMEPAD_BUTTON_LEFT_TRIGGER_2));
+					(IsKeyDown(KEY_BACKSPACE) || input_pad_down(GAMEPAD_BUTTON_LEFT_TRIGGER_1) ||
+					 input_pad_down(GAMEPAD_BUTTON_LEFT_TRIGGER_2));
 		ff = !app.paused && !rewinding &&
-			 (IsKeyDown(KEY_TAB) || any_pad_down(GAMEPAD_BUTTON_RIGHT_TRIGGER_1) ||
-			  any_pad_down(GAMEPAD_BUTTON_RIGHT_TRIGGER_2));
+			 (IsKeyDown(KEY_TAB) || input_pad_down(GAMEPAD_BUTTON_RIGHT_TRIGGER_1) ||
+			  input_pad_down(GAMEPAD_BUTTON_RIGHT_TRIGGER_2));
 
 		const bool tick = pace_emulate(&pace); // also what sleeps, when nothing else is waiting for the vblank
 		if (rewinding)
@@ -503,7 +471,7 @@ main(int argc, char **argv)
 		draw_toast(&app.toast);
 		pace_end_frame(&pace);
 
-		if (IsKeyPressed(KEY_F12))
+		if (IsKeyPressed(KEY_F8))
 		{
 			// The NES picture alone, unscaled.
 			char shot[PATH_CAP + 300];
@@ -513,7 +481,7 @@ main(int argc, char **argv)
 	}
 
 	game_close(&app.game);
-	free(app.rewind.buf);
+	rewind_free(&app.rewind);
 	if (app.cfg_dirty)
 	{
 		config_save(&app.cfg);
@@ -521,6 +489,7 @@ main(int argc, char **argv)
 	menu_destroy(menu);
 	audio_close();
 	video_close();
+	ui_close();
 	UnloadTexture(tex);
 	CloseWindow();
 	return status;

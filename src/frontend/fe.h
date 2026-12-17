@@ -13,6 +13,20 @@
 #define FF_MIN	   2
 #define FF_MAX	   8
 
+// A request from the menu that the main loop carries out once the menu is closed (the save needs the picture).
+typedef enum
+{
+	STATE_NONE,
+	STATE_SAVE,
+	STATE_LOAD
+} state_req_t;
+
+static inline int
+clamp_int_to(int value, int lo, int hi)
+{
+	return value < lo ? lo : value > hi ? hi : value;
+}
+
 enum
 {
 	SCALE_INTEGER,
@@ -84,7 +98,7 @@ typedef struct app_s
 	bool quit;
 	bool show_fps;
 	int slot;
-	int pending_state; // 1: save, 2: load; the main loop does it once the menu is closed
+	state_req_t pending_state;
 } app_t;
 
 // config.c
@@ -102,7 +116,7 @@ config_save(const settings_t *cfg);
 void
 config_add_recent(settings_t *cfg, const char *path);
 
-// video.c: the picture, the toast and centred text.
+// ui.c: text, panels and the toast, set in Inter.
 void
 toast_show(toast_t *toast, const char *text);
 
@@ -112,7 +126,6 @@ draw_toast(toast_t *toast);
 void
 draw_centered(const char *text, int size, int y, Color color, bool bold);
 
-// The UI font (Inter, built into the binary), rasterised at the exact pixel size so it stays sharp.
 #define UI_PANEL  ((Color){16, 18, 26, 224})
 #define UI_ACCENT ((Color){92, 156, 255, 255})
 #define UI_TEXT	  ((Color){236, 239, 246, 255})
@@ -133,6 +146,10 @@ ui_measure(const char *text, int px, bool bold);
 void
 ui_panel(int x, int y, int w, int h, Color color);
 
+void
+ui_close(void);
+
+// video.c: the picture.
 void
 video_init(void);
 
@@ -174,6 +191,13 @@ void
 audio_discard(nes_t *nes);
 
 // input.c: the keyboard and gamepads as NES buttons for a player (0 or 1).
+// Whether any connected gamepad has `button` down, or went down this frame.
+bool
+input_pad_down(int button);
+
+bool
+input_pad_pressed(int button);
+
 uint8_t
 input_buttons(const settings_t *cfg, int player);
 
@@ -184,6 +208,13 @@ const char *
 pad_button_name(int button);
 
 // game.c: opening and closing ROMs, battery saves and save states.
+// The file name of `path`, and (copied into `out`) its folder: "." with no slash, "/" for the root.
+const char *
+path_base(const char *path);
+
+void
+path_dir(const char *path, char *out, size_t cap);
+
 void
 game_close(game_t *game);
 
@@ -207,6 +238,9 @@ state_load(app_t *app);
 
 void
 rewind_reset(rewind_t *rw);
+
+void
+rewind_free(rewind_t *rw);
 
 // Sizes the ring for a console (no ring, and no memory used, when `enabled` is false).
 void
