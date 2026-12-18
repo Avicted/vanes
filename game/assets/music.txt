@@ -1,4 +1,4 @@
-# Emberwatch music. Format: see tools/music.py. One bar is eight steps.
+# Hollowdeep music. Format: see tools/music.py. One bar is eight steps.
 
 song title 12
 p1: a4:2 c5:2 e5:2 a5:2 | g5:2 e5:2 c5:2 e5:2 | f5:2 a5:2 f5:2 d5:2 | e5:6 r:2

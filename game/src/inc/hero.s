@@ -1,6 +1,6 @@
-; The hero: movement, sword, fire bolt, heal, damage and drawing.
+; The hero: movement, mining, placing, eating, the sword, damage and drawing.
 
-; One pixel step in direction A. Walking off an edge asks for a room transition.
+; One pixel step in direction A. Walking off an edge asks for a screen transition.
 .proc hero_step
 	sta tmp4
 	lda hero_x
@@ -37,13 +37,8 @@ try:
 	sta hero_x
 	lda py
 	sta hero_y
-	rts
 blocked:
-	lda blk_id
-	cmp #8
-	bne :+
-	jsr try_unlock
-:	rts
+	rts
 edge:
 	lda tmp4
 	jmp do_transition
@@ -91,26 +86,343 @@ loop:
 	rts
 .endproc
 
+; Turns to the d-pad direction without walking.
+.proc face_pad
+	lda pad
+	and #BTN_UP
+	beq :+
+	lda #0
+	sta hero_dir
+:	lda pad
+	and #BTN_DOWN
+	beq :+
+	lda #1
+	sta hero_dir
+:	lda pad
+	and #BTN_LEFT
+	beq :+
+	lda #2
+	sta hero_dir
+:	lda pad
+	and #BTN_RIGHT
+	beq :+
+	lda #3
+	sta hero_dir
+:	rts
+.endproc
+
+; The block next to the one the hero's body is in, in the facing direction: C set when there is one, with A = its id,
+; blk_id and blk_idx set.
+.proc target_cell
+	lda hero_x
+	clc
+	adc #8
+	sta cx
+	lda hero_y
+	clc
+	adc #12
+	sta cy
+	lda hero_dir
+	beq up
+	cmp #1
+	beq down
+	cmp #2
+	beq left
+	lda cx
+	clc
+	adc #16
+	bcs bad
+	sta cx
+	jmp got
+left:
+	lda cx
+	sec
+	sbc #16
+	bcc bad
+	sta cx
+	jmp got
+up:
+	lda cy
+	sec
+	sbc #16
+	bcc bad
+	sta cy
+	jmp got
+down:
+	lda cy
+	clc
+	adc #16
+	sta cy
+got:
+	lda cy
+	cmp #224
+	bcs bad
+	jsr get_cell
+	sta blk_id
+	sec
+	rts
+bad:	clc
+	rts
+.endproc
+
+; Adds A of item Y to the inventory (at most 99) and selects it when nothing was selected.
+.proc add_item
+	clc
+	adc inv,y
+	cmp #100
+	bcc :+
+	lda #99
+:	sta inv,y
+	lda sel
+	bne :+
+	sty sel
+:	lda #1
+	sta hud_redo
+	jmp save_game
+.endproc
+
+; A = message number, shown in the HUD for a moment
+.proc set_msg
+	cmp msg_id
+	bne :+
+	ldx msg_t
+	bne out
+:	sta msg_id
+	lda #90
+	sta msg_t
+	lda #1
+	sta hud_redo
+out:	rts
+.endproc
+
+; Selects the next item you carry.
+.proc cycle_item
+	ldx sel
+	ldy #NITEMS
+next:
+	inx
+	cpx #NITEMS
+	bcc :+
+	ldx #1
+:	lda inv,x
+	bne found
+	dey
+	bne next
+	ldx #0
+found:
+	stx sel
+	lda #1
+	sta hud_redo
+	rts
+.endproc
+
+; B held with a minable block in front: C set when the frame was spent on it.
+.proc do_mine
+	ldx blk_id
+	lda hard,x
+	beq no
+	lda req,x
+	cmp pick
+	beq ok
+	bcc ok
+	lda #MSG_WEAK
+	jsr set_msg
+	sec
+	rts
+ok:
+	lda blk_idx
+	cmp mine_idx
+	beq same
+	sta mine_idx
+	lda #0
+	sta mine_prog
+same:
+	lda #1
+	sta mine_on
+	lda pick
+	sec
+	adc mine_prog
+	sta mine_prog
+	lda frame
+	and #7
+	bne :+
+	lda #SFX_DIG
+	jsr sfx_play
+:	ldx blk_id
+	lda mine_prog
+	cmp hard,x
+	bcc done
+	jsr break_block
+done:	sec
+	rts
+no:	clc
+	rts
+.endproc
+
+; The block at blk_idx (id blk_id) breaks: the drop goes to the inventory, ground is left.
+.proc break_block
+	ldx blk_id
+	lda drop_item,x
+	beq nodrop
+	tay
+	lda drop_n,x
+	jsr add_item
+nodrop:
+	ldx blk_id
+	lda brk_to,x
+	ldy gy
+	cpy #5
+	bcc :+
+	lda #B_CFLOOR
+:	ldx blk_idx
+	jsr set_block
+	lda #0
+	sta mine_prog
+	lda #SFX_BREAK
+	jmp sfx_play
+.endproc
+
+; A button: eat the selected food or place the selected block in front of the hero.
+.proc use_item
+	jmp start
+out:	rts
+start:
+	ldx sel
+	beq out
+	lda inv,x
+	beq out
+	cpx #I_MEAT
+	bne :+
+	jmp eat2
+:	cpx #I_COOKED
+	bne :+
+	jmp eat6
+:	lda place_block,x
+	beq out
+	sta ax                  ; the block to place
+	jsr target_cell
+	bcc out
+	cmp #B_WATER
+	beq free
+	cmp #B_STAIRS
+	beq blocked
+	tax
+	lda mt_solid,x
+	bne blocked
+free:
+	lda ax
+	cmp #B_TORCH
+	beq ok                  ; a torch never traps the hero
+	lda blk_idx
+	and #15
+	sta tmp                 ; target column and row against the hero's body cells
+	lda blk_idx
+	lsr a
+	lsr a
+	lsr a
+	lsr a
+	sta tmp2
+	lda hero_x
+	clc
+	adc #2
+	lsr a
+	lsr a
+	lsr a
+	lsr a
+	sta tmp3
+	lda hero_x
+	clc
+	adc #13
+	lsr a
+	lsr a
+	lsr a
+	lsr a
+	sta tmp4
+	lda tmp
+	cmp tmp3
+	bcc ok
+	lda tmp4
+	cmp tmp
+	bcc ok
+	lda hero_y
+	clc
+	adc #8
+	lsr a
+	lsr a
+	lsr a
+	lsr a
+	sta tmp3
+	lda hero_y
+	clc
+	adc #15
+	lsr a
+	lsr a
+	lsr a
+	lsr a
+	sta tmp4
+	lda tmp2
+	cmp tmp3
+	bcc ok
+	lda tmp4
+	cmp tmp2
+	bcc ok
+blocked:
+	lda #MSG_BLOCKED
+	jmp set_msg
+ok:
+	ldx blk_idx
+	lda ax
+	jsr set_block
+	ldx sel
+	dec inv,x
+	jsr fix_sel
+	lda #1
+	sta hud_redo
+	lda #SFX_PLACE
+	jmp sfx_play
+eat2:	lda #2
+	.byte $2C
+eat6:	lda #6
+	sta tmp
+	lda hp
+	cmp maxhp
+	bcc :+
+	rts
+:	clc
+	adc tmp
+	cmp maxhp
+	bcc :+
+	lda maxhp
+:	sta hp
+	dec inv,x
+	jsr fix_sel
+	lda #1
+	sta hud_redo
+	lda #SFX_HEAL
+	jmp sfx_play
+.endproc
+
+.proc fix_sel
+	ldx sel
+	lda inv,x
+	bne :+
+	jsr cycle_item
+:	jmp save_game
+.endproc
+
 .proc hero_update
 	lda hero_inv
 	beq :+
 	dec hero_inv
-:	lda lvlup_t
+:	lda msg_t
 	beq :+
-	dec lvlup_t
+	dec msg_t
 	bne :+
 	lda #1
 	sta hud_redo
-:	lda frame
-	and #$3F
-	bne :+
-	lda mp
-	cmp maxmp
-	bcs :+
-	inc mp
-	lda #1
-	sta hud_redo
-:	lda hero_hurt
+:	lda #0
+	sta mine_on
+	lda hero_hurt
 	beq free
 	dec hero_hurt
 	lda hero_kb
@@ -128,32 +440,39 @@ noatk:
 	lda pad_new
 	and #BTN_SELECT
 	beq :+
-	jmp open_status
+	jsr cycle_item
 :	lda pad_new
 	and #BTN_START
 	beq :+
-	jsr cast_heal
+	jmp open_craft
 :	lda pad_new
-	and #(BTN_A | BTN_B)
-	beq move
-	jsr try_talk
-	bcs out
+	and #BTN_A
+	beq :+
+	jsr use_item
+:	lda pad
+	and #BTN_B
+	beq nob
+	jsr face_pad
+	jsr target_cell
+	bcc swing
+	jsr do_mine
+	bcs warp
+swing:
 	lda pad_new
 	and #BTN_B
-	beq :+
+	beq move
 	lda #10
 	sta atk_t
 	lda #SFX_SWORD
 	jsr sfx_play
-:	lda pad_new
-	and #BTN_A
-	beq move
-	jsr cast_fire
+	jmp warp
+nob:
+	lda #0
+	sta mine_prog
 move:
 	jsr hero_walk
 warp:
-	jsr check_warp
-out:	rts
+	jmp check_warp
 .endproc
 
 ; Sword box in front of the hero, against every living enemy.
@@ -231,61 +550,6 @@ next:
 	cpx #NENT
 	bne loop
 	rts
-.endproc
-
-.proc cast_fire
-	lda mp
-	cmp #2
-	bcc out
-	lda hero_x
-	clc
-	adc #4
-	sta sp_x
-	lda hero_y
-	clc
-	adc #4
-	sta sp_y
-	lda hero_dir
-	sta sp_dir
-	lda #E_BOLT
-	sta sp_type
-	jsr spawn_ent
-	bcs out
-	dec mp
-	dec mp
-	lda #1
-	sta hud_redo
-	lda #SFX_FIRE
-	jsr sfx_play
-out:	rts
-.endproc
-
-.proc cast_heal
-	lda flags
-	and #F_HEAL
-	beq out
-	lda mp
-	cmp #4
-	bcc out
-	lda hp
-	cmp maxhp
-	bcs out
-	lda mp
-	sec
-	sbc #4
-	sta mp
-	lda hp
-	clc
-	adc #6
-	cmp maxhp
-	bcc :+
-	lda maxhp
-:	sta hp
-	lda #1
-	sta hud_redo
-	lda #SFX_HEAL
-	jsr sfx_play
-out:	rts
 .endproc
 
 ; A = damage, (bx,by) = where it came from. Knocks the hero back and starts the invulnerability frames.
@@ -434,6 +698,7 @@ down:	lda #0
 	sta sf              ; legs swap by mirroring
 meta:	jsr draw_meta16
 	lda atk_t
+	ora mine_on
 	bne sw
 out:	rts
 sw:
@@ -526,4 +791,56 @@ right:
 	jmp :+
 :	sta st
 	jmp draw_spr8
+.endproc
+
+; The cracks on the block being mined: three stages.
+.proc draw_crack
+	lda mine_on
+	beq out
+	lda mine_prog
+	beq out
+	ldx blk_id
+	lda hard,x
+	lsr a
+	lsr a
+	sta tmp                 ; a quarter of the way
+	lda #68
+	sta st
+	lda mine_prog
+	cmp tmp
+	bcc out
+	lda tmp
+	asl a
+	sta tmp2
+	lda mine_prog
+	cmp tmp2
+	bcc draw
+	lda #72
+	sta st
+	lda tmp2
+	clc
+	adc tmp
+	sta tmp2
+	lda mine_prog
+	cmp tmp2
+	bcc draw
+	lda #76
+	sta st
+draw:
+	lda blk_idx
+	and #15
+	asl a
+	asl a
+	asl a
+	asl a
+	sta sx
+	lda blk_idx
+	and #$F0
+	sta sy
+	lda #3
+	sta sa
+	lda #0
+	sta sf
+	jmp draw_meta16
+out:	rts
 .endproc

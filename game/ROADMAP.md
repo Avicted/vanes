@@ -1,73 +1,37 @@
-# Emberwatch roadmap
+# Hollowdeep
 
-An original NES action-RPG for Vanes: rebuild the Emberwatch outpost and push back the corruption in the
-Thornwood. ca65 assembly, MMC3 cartridge. Target for the first release is a vertical slice of about 15 minutes.
+An original top-down mining and crafting game for Vanes. It replaced the earlier Emberwatch action-RPG (still in git
+history). ca65 assembly, MMC3 cartridge with battery RAM.
 
-Build and test: `make game`, `make play`, `make game-test` (from the repo root).
-Every milestone ends in a playable ROM, a scripted check added to `game-test`, and a commit.
-
-## 0. Skeleton
-- [x] ca65/ld65 build, MMC3 memory map (`cfg/mmc3.cfg`)
-- [x] Text pixel grids to CHR (`tools/chr.py`)
-- [x] NMI loop, controller read, OAM DMA
-- [x] Hero sprite moves with the d-pad
-- [x] `make play` and `make game-test`
-
-## 1. World
-- [x] Metatile set (16×16) with a solidity table
-- [x] Room format: ASCII map to run-length compressed data (`tools/rooms.py`), with spawns, warps and a world grid
-- [x] Room loader: decoded into `room_buf`, drawn with rendering off; later tile patches (door opening) and the status bar go through the NMI VRAM queue
-- [x] Screen-flip transitions between rooms (a hard cut at the screen edge, no scrolling)
-- [x] Tile collision for the hero
-- [x] Status bar: two tile rows under the 16×14 playfield. Nothing scrolls, so no scanline IRQ is needed; the MMC3 IRQ stays off
-- [x] Bank switching: not needed, the ROM uses about 12 of 32 KiB of PRG; revisit if content outgrows it
-- [x] `game-test`: walk through a doorway and check the room changed
-
-## 2. Combat
-- [x] Entity table (12 slots) and a metasprite renderer with OAM rotation
-- [x] Hero animation and facing
-- [x] Sword swing (B) with a hitbox
-- [x] Firebolt (A) with a mana cost
-- [x] Slime (wanders), wolf (charges), cultist (ranged)
-- [x] Damage, knockback, invulnerability frames, death
-- [x] Drops: gold, lumber, hearts
-- [x] `game-test`: kill a slime and check the drop
-
-## 3. RPG systems
-- [x] HP, MP, XP, levels and stat growth (level cap 9)
-- [x] Gold and lumber counters in the status bar
-- [x] Font, dialog box (the status bar rows) and string table
-- [x] Status screen (Select) on nametable 1
-- [x] `game-test`: level up from scripted kills
-
-## 4. Outpost and quests
-- [x] Outpost hub room with NPCs (captain, smith, priestess)
-- [x] Smithy upgrades (3 tiers) and Shrine upgrades (Heal spell, max HP and MP)
-- [x] Quest flags: cull 5 wolves, find the crypt key, defeat the boss
-- [x] Thornwood region (10 rooms)
-- [x] Hollow Crypt (8 rooms), key, locked door
-- [x] Boss: the Ash Warden, 2 phases
-- [x] `game-test`: quest turn-in (the wolf count is poked; walking there, talking and the payout are scripted) and the boss kill
-
-## 5. Audio
-- [x] Sound driver: 2 pulse, triangle, noise, SFX stealing pulse 2 or the noise channel
-- [x] Music compiler from text (`tools/music.py`)
-- [x] Tracks: title, overworld, crypt, boss
-- [x] Sound effects: sword, spell, hit, kill, pickup, level up, hurt, heal, door, death
-- [x] `game-test`: `--wav` dump is not silent
-
-## 6. Wrap-up
-- [x] Title screen, game over, "slice complete"
-- [x] Battery save and load (rest at the priestess, Select on the title screen to continue)
-- [ ] Balancing pass (enemy HP, damage and prices are first guesses; nobody has played a full run yet)
-- [x] "Play Emberwatch" entry in the Vanes menu when the ROM is present
-- [ ] Check in a second emulator (it should run on real hardware): none installed here, untested
+Build and test: `make game`, `make play`, `make game-test` (from the repo root). `make -C game START=n` starts in
+row n of the world grid (a debug aid for screenshots).
 
 ## Controls
-D-pad move, B sword, A firebolt (2 MP), Start heal spell (4 MP, learned at the shrine), Select status page.
-Standing next to an NPC, B or A talks. In shops A buys, B leaves. The priestess lets you rest and save with B.
+D-pad walk. Hold B facing a block to mine it (B also swings the sword at creatures). A places the selected block or eats
+the selected food. Select cycles the selected item. Start opens the crafting page (up/down, A crafts, B or Start closes).
+Stairs (a stone block with steps) lead between the surface and the caves.
 
-## Testing
-`make game-test` runs `game/test.sh`: headless runs with button scripts, memory pokes (`--poke`) and memory reads
-(`--peek`) against symbols from `build/game/labels.txt`. The checks cover movement, doorways, combat, drops,
-levelling, the quest turn-in, the boss, both shops, the status page, save and continue, and audio.
+## How a run goes
+Chop trees by hand, craft planks and a workbench, make a wood pickaxe, mine stone and coal, make a stone pickaxe, mine iron,
+build a furnace (stand near it) to smelt bars, make an iron pickaxe, find crystal in the deep caves, craft the crystal
+pickaxe (3 gems, 2 bars, 2 planks) and break the sealed gate in the far cave. The Core Guardian waits behind it.
+Nights are dangerous on the surface: wolves come out unless a torch is within five blocks. Meat from grazers heals,
+cooked at a furnace (with wood) it heals more.
+
+## Done
+- [x] World generator (`tools/world.py`): seeded terrain, caves, ores by depth, sanity-checked; packed into ROM (2.4 KB)
+- [x] The world lives in battery PRG-RAM, edits are permanent and saved; autosave on every change
+- [x] 19 blocks drawn procedurally (`tools/blocks.py`), icon HUD, illustrated title screen
+- [x] Mining with tool tiers and crack stages, placing, eating
+- [x] Crafting page with 13 recipes and workbench/furnace proximity
+- [x] Day, dusk, night, dawn with palettes; night wolves; torches keep them away
+- [x] Grazers, cave slimes, wolves, spitters, the Core Guardian, the win screen (play on afterwards)
+- [x] Music for day, night and caves, the boss track, sound effects for digging, breaking, placing
+- [x] `make game-test`: movement, screen edge, chopping, crafting, placing, tool tiers, workbench, food, night, torches,
+      stairs, the gate, the boss, save and continue, audio
+
+## Not done
+- [ ] Screen changes are hard cuts (no fade); the world scrolls one screen at a time
+- [ ] No second cave creature palette, no dark caves, no sprite art for the hero beyond the first set
+- [ ] Balancing: nobody has played a full run; mining times, damage and night length are first guesses
+- [ ] Untested in a second emulator or on hardware

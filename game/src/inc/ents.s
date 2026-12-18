@@ -1,11 +1,10 @@
 ; Entities: spawning, the AI for each kind, damage, drops, drawing.
 
 ent_pad:  .byte 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8     ; boss hit boxes are bigger, offset from the corner
-ent_hp:   .byte 0, 2, 3, 3, 0, 0, 0, 0, 0, 0, 0, 20
+ent_hp:   .byte 0, 3, 4, 3, 0, 0, 0, 0, 0, 0, 0, 20
 ent_dmg:  .byte 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 3
-ent_xp:   .byte 0, 1, 3, 4, 0, 0, 0, 0, 0, 0, 0, 10
-; drops by enemy kind (slime, wolf, cultist), four rolls each: 6 gold, 7 wood, 8 heart
-drop_tbl: .byte 6, 6, 7, 8,  7, 7, 6, 8,  6, 6, 6, 8
+; drops by enemy kind (cave slime, wolf, cultist), four rolls each: 6 meat, 7 coal, 8 heart, 0 nothing
+drop_tbl: .byte 7, 7, 8, 0,  6, 6, 8, 0,  7, 7, 8, 0
 
 .proc spawn_ent
 	ldx #0
@@ -38,70 +37,6 @@ found:
 	sta e_kb,x
 	clc
 	rts
-.endproc
-
-.proc spawn_room
-	ldx #NENT - 1
-	lda #0
-:	sta e_type,x
-	dex
-	bpl :-
-	lda room_id
-	asl a
-	tax
-	lda spawn_table,x
-	sta ptr
-	lda spawn_table+1,x
-	sta ptr+1
-	ldy #0
-loop:
-	lda (ptr),y
-	cmp #$FF
-	beq done
-	cmp #E_KEY
-	bne :+
-	lda flags
-	and #F_KEY_TAKEN
-	bne skip
-	lda #E_KEY
-:	cmp #E_BOSS
-	bne :+
-	lda flags
-	and #F_BOSS
-	bne skip
-	lda #E_BOSS
-:	sta sp_type
-	iny
-	lda (ptr),y
-	asl a
-	asl a
-	asl a
-	asl a
-	sta sp_x
-	iny
-	lda (ptr),y
-	asl a
-	asl a
-	asl a
-	asl a
-	sta sp_y
-	iny
-	lda (ptr),y
-	sta sp_aux
-	iny
-	lda #1
-	sta sp_dir
-	sty tmp4
-	jsr spawn_ent
-	ldy tmp4
-	jmp loop
-skip:
-	iny
-	iny
-	iny
-	iny
-	jmp loop
-done:	rts
 .endproc
 
 ; X = slot, A = direction. One pixel if the way is free and stays inside the playfield. C set when moved.
@@ -152,68 +87,6 @@ no:	clc
 	rts
 .endproc
 
-; Pickup bookkeeping.
-.proc add_gold
-	clc
-	adc gold
-	cmp #100
-	bcc :+
-	lda #99
-:	sta gold
-	lda #1
-	sta hud_redo
-	rts
-.endproc
-
-.proc add_wood
-	clc
-	adc lumber
-	cmp #100
-	bcc :+
-	lda #99
-:	sta lumber
-	lda #1
-	sta hud_redo
-	rts
-.endproc
-
-.proc give_xp
-	clc
-	adc xp
-	sta xp
-again:
-	lda level
-	cmp #9
-	bcs out
-	asl a
-	asl a
-	clc
-	adc #2
-	sta tmp
-	lda xp
-	cmp tmp
-	bcc out
-	sbc tmp
-	sta xp
-	inc level
-	inc maxhp
-	inc maxhp
-	inc maxmp
-	lda maxhp
-	sta hp
-	lda maxmp
-	sta mp
-	lda #120
-	sta lvlup_t
-	lda #SFX_LEVEL
-	jsr sfx_play
-	jmp again
-out:
-	lda #1
-	sta hud_redo
-	rts
-.endproc
-
 ; X = slot, A = damage, tmp4 = knock-back direction.
 .proc damage_enemy
 	sta tmp
@@ -243,25 +116,28 @@ dead:
 	sta sp_x
 	lda e_y,x
 	sta sp_y
+	lda e_aux,x
+	sta tmp3                ; slimes: 0 grazer, 1 hostile
 	lda #0
 	sta e_type,x
 	lda #SFX_KILL
 	jsr sfx_play
 	ldy tmp4
-	cpy #E_WOLF
-	bne :+
-	lda wolves
-	cmp #99
-	bcs :+
-	inc wolves
-:	cpy #E_BOSS
+	cpy #E_BOSS
 	bne :+
 	lda flags
 	ora #F_BOSS
 	sta flags
-	lda #E_HEART
+	jsr save_game
+	jmp win_screen
+:	cpy #E_SLIME
+	bne roll
+	lda tmp3
+	bne roll
+	lda #E_MEAT             ; a grazer always leaves meat
 	bne drop
-:	jsr rand
+roll:
+	jsr rand
 	and #3
 	sta tmp
 	dey
@@ -271,25 +147,18 @@ dead:
 	ora tmp
 	tax
 	lda drop_tbl,x
+	beq out
 drop:
 	sta sp_type
 	lda #0
 	sta sp_aux
 	sta sp_dir
 	jsr spawn_ent
-	bcs :+
+	bcs out
 	lda #255
 	sta e_t,x
-:	ldy tmp4
-	lda ent_xp,y
-	jsr give_xp
-	ldx ent_j
-	lda tmp4
-	cmp #E_BOSS
-	bne out
-	lda #MSG_BOSS
-	jmp show_message
-out:	rts
+out:	ldx ent_j
+	rts
 .endproc
 
 .proc ents_update
@@ -319,8 +188,8 @@ dispatch:
 	rts
 .endproc
 
-ent_jl: .lobytes h_none-1, h_slime-1, h_wolf-1, h_cult-1, h_bolt-1, h_ebolt-1, h_pick-1, h_pick-1, h_pick-1, h_key-1, h_none-1, h_boss-1
-ent_jh: .hibytes h_none-1, h_slime-1, h_wolf-1, h_cult-1, h_bolt-1, h_ebolt-1, h_pick-1, h_pick-1, h_pick-1, h_key-1, h_none-1, h_boss-1
+ent_jl: .lobytes h_none-1, h_slime-1, h_wolf-1, h_cult-1, h_none-1, h_ebolt-1, h_pick-1, h_pick-1, h_pick-1, h_none-1, h_none-1, h_boss-1
+ent_jh: .hibytes h_none-1, h_slime-1, h_wolf-1, h_cult-1, h_none-1, h_ebolt-1, h_pick-1, h_pick-1, h_pick-1, h_none-1, h_none-1, h_boss-1
 
 ; X = slot. Sets ax,ay (hero) and bx,by,thr from the entity (boss boxes are bigger).
 .proc set_ab
@@ -376,6 +245,13 @@ active:
 	ldx ent_i
 	ldy e_type,x
 	lda ent_dmg,y
+	cpy #E_SLIME
+	bne :+
+	ldy e_aux,x
+	bne :+
+	lda #0              ; a grazer is harmless
+:	cmp #0
+	beq ok
 	jsr hurt_hero       ; bx,by are the enemy
 ok:
 	ldx ent_i
@@ -409,7 +285,7 @@ out:	ldx ent_i
 .proc h_slime
 	jsr enemy_pre
 	bcs out
-	lda #1
+	lda #3
 	jmp wander
 out:	rts
 .endproc
@@ -561,63 +437,6 @@ gone:	sec
 	jmp solid_at
 .endproc
 
-.proc h_bolt
-	lda #3
-	jsr bolt_move
-	bcs gone
-	jsr bolt_solid
-	bne gone
-	ldx ent_i
-	ldy #0
-scan:
-	sty ent_j
-	lda e_type,y
-	cmp #E_SLIME
-	bcc next
-	cmp #E_BOLT
-	bcc enemy
-	cmp #E_BOSS
-	bne next
-enemy:
-	lda e_inv,y
-	bne next
-	tya
-	tax
-	jsr set_ab          ; thr, bx, by for the enemy
-	ldx ent_i
-	lda e_x,x
-	sec
-	sbc #4
-	sta ax
-	lda e_y,x
-	sec
-	sbc #4
-	sta ay
-	jsr hit
-	bcc next
-	ldx ent_j
-	ldy ent_i
-	lda e_dir,y
-	sta tmp4
-	lda #2
-	jsr damage_enemy
-	ldx ent_i
-	lda #0
-	sta e_type,x
-	rts
-next:
-	ldy ent_j
-	iny
-	cpy #NENT
-	bne scan
-	rts
-gone:
-	ldx ent_i
-	lda #0
-	sta e_type,x
-	rts
-.endproc
-
 .proc h_ebolt
 	lda #2
 	jsr bolt_move
@@ -672,17 +491,19 @@ out:	rts
 	bcc out
 	ldx ent_i
 	lda e_type,x
-	cmp #E_GOLD
+	cmp #E_MEAT
 	bne :+
-	lda #2
-	jsr add_gold
-	jmp got
-:	cmp #E_WOOD
-	bne :+
+	ldy #I_MEAT
+	bne item
+:	cmp #E_COAL
+	bne heart
+	ldy #I_COAL
+item:
 	lda #1
-	jsr add_wood
+	jsr add_item
 	jmp got
-:	lda hp
+heart:
+	lda hp
 	clc
 	adc #2
 	cmp maxhp
@@ -698,32 +519,6 @@ gone:
 	ldx ent_i
 	lda #0
 	sta e_type,x
-out:	rts
-.endproc
-
-.proc h_key
-	lda hero_x
-	sta ax
-	lda hero_y
-	sta ay
-	lda e_x,x
-	sta bx
-	lda e_y,x
-	sta by
-	lda #12
-	sta thr
-	jsr hit
-	bcc out
-	ldx ent_i
-	lda #0
-	sta e_type,x
-	lda #1
-	sta keyflag
-	lda flags
-	ora #F_KEY_TAKEN
-	sta flags
-	lda #MSG_KEY
-	jmp show_message
 out:	rts
 .endproc
 
@@ -748,7 +543,9 @@ slow:	lda #1
 	lda hero_x
 	sec
 	sbc #8
-	cmp e_x,x
+	bcs :+
+	lda #0
+:	cmp e_x,x
 	beq still
 	bcc left
 	lda e_x,x
@@ -844,6 +641,7 @@ out:	rts
 	lda #0
 	sta oam_pos
 	jsr draw_hero
+	jsr draw_crack
 	; entities, starting from a rotating slot so crowded scanlines flicker evenly
 	lda rot
 	clc
@@ -908,10 +706,18 @@ out:	rts
 	and #1
 	asl a
 	asl a
+	ldy e_aux,x
+	bne hostile
 	clc
-	adc #24
+	adc #60                 ; grazer
 	sta st
-	lda #1
+	lda #3
+	jmp body
+hostile:
+	clc
+	adc #24                 ; cave slime
+	sta st
+	lda #2
 	jmp body
 :	cmp #E_WOLF
 	bne cult
@@ -953,7 +759,7 @@ body:
 	sta sf
 	jmp draw_meta16
 notbody:
-	cmp #E_GOLD
+	cmp #E_MEAT
 	bcs notbolt
 	ldy #0
 	cmp #E_EBOLT
@@ -969,10 +775,8 @@ notbody:
 	sta st
 	jmp draw_spr8
 notbolt:
-	cmp #E_NPC
+	cmp #E_BOSS
 	bcs notitem
-	cmp #E_KEY
-	beq show
 	lda e_t,x
 	cmp #50
 	bcs show
@@ -982,7 +786,7 @@ notbolt:
 show:
 	lda e_type,x
 	sec
-	sbc #E_GOLD
+	sbc #E_MEAT
 	clc
 	adc #56
 	sta st
@@ -998,16 +802,6 @@ show:
 	sta sy
 	jmp draw_spr8
 notitem:
-	cmp #E_NPC
-	bne boss
-	lda e_aux,x
-	tay
-	lda npc_pal,y
-	sta sa
-	lda #0
-	sta st
-	sta sf
-	jmp draw_meta16
 boss:
 	lda #2
 	sta sa
@@ -1042,4 +836,3 @@ boss:
 nope:	rts
 .endproc
 
-npc_pal: .byte 3, 2, 1

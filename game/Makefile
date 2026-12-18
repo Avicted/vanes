@@ -6,26 +6,29 @@ OUT  := ../build/game
 SRCS := $(wildcard src/*.s)
 OBJS := $(SRCS:src/%.s=$(OUT)/%.o)
 
-all: $(OUT)/emberwatch.nes
+all: $(OUT)/hollowdeep.nes
 
-$(OUT)/tiles.chr: assets/chr/tiles.txt tools/chr.py
+$(OUT)/blocks.txt: tools/blocks.py
 	@mkdir -p $(OUT)
-	python3 tools/chr.py $< $@
+	python3 tools/blocks.py $@
 
-$(OUT)/rooms.inc: assets/rooms.txt tools/rooms.py
+$(OUT)/tiles.chr: assets/chr/tiles.txt $(OUT)/blocks.txt tools/chr.py
+	python3 tools/chr.py $@ assets/chr/tiles.txt $(OUT)/blocks.txt
+
+$(OUT)/world.inc: tools/world.py
 	@mkdir -p $(OUT)
-	python3 tools/rooms.py $< $@
+	python3 tools/world.py $@ $(OUT)/world.png
 
 $(OUT)/music.inc: assets/music.txt tools/music.py
 	@mkdir -p $(OUT)
 	python3 tools/music.py $< $@
 
-$(OUT)/%.o: src/%.s $(wildcard src/inc/*.s) $(OUT)/tiles.chr $(OUT)/rooms.inc $(OUT)/music.inc
+$(OUT)/%.o: src/%.s $(wildcard src/inc/*.s) $(OUT)/tiles.chr $(OUT)/world.inc $(OUT)/music.inc
 	@mkdir -p $(OUT)
-	$(CA65) -g -I $(OUT) -o $@ $<
+	$(CA65) -g -I $(OUT) $(if $(START),-D START_ROOM=$(START)) -o $@ $<
 
-$(OUT)/emberwatch.nes: $(OBJS) cfg/mmc3.cfg
-	$(LD65) -C cfg/mmc3.cfg -Ln $(OUT)/labels.txt -m $(OUT)/emberwatch.map -o $@ $(OBJS)
+$(OUT)/hollowdeep.nes: $(OBJS) cfg/mmc3.cfg
+	$(LD65) -C cfg/mmc3.cfg -Ln $(OUT)/labels.txt -m $(OUT)/hollowdeep.map -o $@ $(OBJS)
 
 clean:
 	rm -rf $(OUT)

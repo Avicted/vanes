@@ -283,14 +283,29 @@ draw_splash(const app_t *app)
 int
 main(int argc, char **argv)
 {
+	FILE *replay = NULL;
+	if (argc == 4 && strcmp(argv[2], "--replay") == 0)
+	{
+		replay = fopen(argv[3], "rb");
+		if (replay == NULL)
+		{
+			perror(argv[3]);
+			return 2;
+		}
+		argc = 2;
+	}
 	if (argc > 2)
 	{
-		fprintf(stderr, "usage: vanes [ROM.nes]\n");
+		fprintf(stderr, "usage: vanes [ROM.nes [--replay FILE]]\n");
 		return 2;
 	}
 
 	static app_t app;
 	config_load(&app.cfg);
+	if (replay != NULL)
+	{
+		app.cfg.mute = true; // a replay is silent; the config is not saved
+	}
 
 	SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
 	InitWindow(NES_SCREEN_W * SCALE, NES_SCREEN_H * SCALE, "vanes");
@@ -323,7 +338,7 @@ main(int argc, char **argv)
 
 	pace_t pace = {.vsync = true};
 	intro_t intro = {0};
-	bool intro_on = app.cfg.intro && !app.quit;
+	bool intro_on = app.cfg.intro && !app.quit && replay == NULL;
 	bool ff = false;
 	bool rewinding = false;
 	double fps = 60.0;
@@ -437,6 +452,12 @@ main(int argc, char **argv)
 		nes_t *nes = app.game.nes;
 		nes->pad[0] = input_buttons(&app.cfg, 0);
 		nes->pad[1] = input_buttons(&app.cfg, 1);
+		if (replay != NULL)
+		{
+			const int b = fgetc(replay);
+			nes->pad[0] = b == EOF ? 0 : (uint8_t)b;
+			nes->pad[1] = 0;
+		}
 		if (IsKeyPressed(KEY_R))
 		{
 			nes_reset(nes);
@@ -529,7 +550,11 @@ main(int argc, char **argv)
 
 	game_close(&app.game);
 	rewind_free(&app.rewind);
-	if (app.cfg_dirty)
+	if (replay != NULL)
+	{
+		fclose(replay);
+	}
+	else if (app.cfg_dirty)
 	{
 		config_save(&app.cfg);
 	}

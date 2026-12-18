@@ -12,7 +12,7 @@ usage(void)
 {
 	fprintf(stderr, "usage: vanes-headless ROM.nes [--steps N] [--frames N [--ppm out.ppm]] [--blargg] "
 					"[--wav out.wav] [--press FRAME:BUTTONS,...] [--poke FRAME:ADDR=VAL,...] [--peek ADDR,...] "
-					"[--nestest nestest.log]\n");
+					"[--nestest nestest.log] [--stdio]\n");
 }
 
 // --press 120:S,125:,300:RA : from frame 120 hold Start, from 125 nothing, from 300 Right and A. The letters
@@ -383,6 +383,54 @@ run_blargg(nes_t *nes, long max_frames)
 	return screen_verdict(nes);
 }
 
+// --stdio: a closed loop for bots. One command per line on stdin, one answer line on stdout:
+//   pad HH        hold the buttons HH (bit 0 A, 1 B, 2 Select, 3 Start, 4 Up, 5 Down, 6 Left, 7 Right)
+//   run N         run N frames
+//   peek AAAA N   N bytes of CPU memory from address AAAA, as hex
+//   quit
+static int
+run_stdio(nes_t *nes)
+{
+	char line[256];
+	fflush(stdout); // the cartridge line printed before this
+	while (fgets(line, sizeof line, stdin) != NULL)
+	{
+		unsigned a = 0;
+		unsigned n = 0;
+		if (sscanf(line, "pad %x", &a) == 1)
+		{
+			nes->pad[0] = (uint8_t)a;
+			puts("ok");
+		}
+		else if (sscanf(line, "run %u", &n) == 1)
+		{
+			for (unsigned i = 0; i < n; i++)
+			{
+				nes_run_frame(nes);
+			}
+			puts("ok");
+		}
+		else if (sscanf(line, "peek %x %u", &a, &n) == 2)
+		{
+			for (unsigned i = 0; i < n; i++)
+			{
+				printf("%02X", nes_read(nes, (uint16_t)(a + i)));
+			}
+			putchar('\n');
+		}
+		else if (strncmp(line, "quit", 4) == 0)
+		{
+			break;
+		}
+		else
+		{
+			puts("error");
+		}
+		fflush(stdout);
+	}
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -393,6 +441,7 @@ main(int argc, char **argv)
 	long steps = 0;
 	long frames = 0;
 	bool blargg = false;
+	bool stdio = false;
 	press_t presses[MAX_PRESSES];
 	size_t press_count = 0;
 	poke_t pokes[MAX_POKES];
@@ -437,6 +486,10 @@ main(int argc, char **argv)
 		else if (strcmp(argv[i], "--peek") == 0 && i + 1 < argc)
 		{
 			peek = argv[++i];
+		}
+		else if (strcmp(argv[i], "--stdio") == 0)
+		{
+			stdio = true;
 		}
 		else if (strcmp(argv[i], "--blargg") == 0)
 		{
@@ -492,6 +545,10 @@ main(int argc, char **argv)
 	if (nestest_log != NULL)
 	{
 		status = run_nestest(nes, nestest_log);
+	}
+	else if (stdio)
+	{
+		status = run_stdio(nes);
 	}
 	else if (blargg)
 	{

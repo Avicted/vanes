@@ -10,6 +10,9 @@ SFX_HURT  = 6
 SFX_HEAL  = 7
 SFX_OPEN  = 8
 SFX_DEATH = 9
+SFX_DIG   = 10
+SFX_BREAK = 11
+SFX_PLACE = 12
 
 chan_reg: .byte $00, $04, $08, $0C
 
@@ -75,20 +78,28 @@ out:	rts
 .endproc
 
 .proc music_for_room
-	lda room_id
-	cmp #ROOM_C8
-	bne :+
+	lda gy
+	cmp #5
+	bcc surface
+	cmp #7
+	bne cave
+	lda gx
+	cmp #3
+	bne cave
 	lda flags
 	and #F_BOSS
-	bne :+
+	bne cave
 	lda #MUS_BOSS
 	jmp music_play
-:	lda room_id
-	cmp #ROOM_C1
-	bcs crypt
+cave:	lda #MUS_CRYPT
+	jmp music_play
+surface:
+	lda phase
+	cmp #2
+	beq night
 	lda #MUS_OVERWORLD
 	jmp music_play
-crypt:	lda #MUS_CRYPT
+night:	lda #MUS_CRYPT
 	jmp music_play
 .endproc
 

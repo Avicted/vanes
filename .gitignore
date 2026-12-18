@@ -7,3 +7,4 @@ vgcore.*
 compile_commands.json
 .cache/
 screenshot*.png
+__pycache__/

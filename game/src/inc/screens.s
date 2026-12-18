@@ -1,54 +1,103 @@
 ; The status bar, and the full-screen pages on nametable 1: title, status, game over, victory.
 
+; Tiles of the HUD icons: items use item + 2
+T_HEART  = 1
+T_HEART0 = 2
+T_PICK   = 17
+T_SWORDI = 18
+T_SUN    = 19
+T_MOON   = 20
+
+; Two tile rows under the playfield: hearts, the selected item, tools and the clock, then the stock of resources.
 .proc build_hud
 	jsr clear_tbuf
-	PUTS 1, "HP"
-	lda hp
-	ldx #4
+	ldx #0
+:	lda #T_HEART0
+	cpx hp
+	bcs :+
+	lda #T_HEART
+:	sta tbuf,x
+	inx
+	cpx #10
+	bne :--
+	lda sel
+	beq nosel
+	clc
+	adc #2
+	sta tbuf+11
+	lda #'X'
+	sta tbuf+12
+	ldx sel
+	lda inv,x
+	ldx #13
 	jsr put_num2
-	lda #'/'
-	sta tbuf+6
-	lda maxhp
-	ldx #7
-	jsr put_num2
-	PUTS 11, "MP"
-	lda mp
-	ldx #14
-	jsr put_num2
-	lda #'/'
-	sta tbuf+16
-	lda maxmp
-	ldx #17
-	jsr put_num2
-	PUTS 21, "LV"
-	lda level
-	ldx #24
+nosel:
+	lda #T_PICK
+	sta tbuf+17
+	lda pick
+	ldx #18
 	jsr put_num1
-	PUTS 27, "XP"
-	lda xp
-	ldx #30
-	jsr put_num2
-	; second row
-	PUTS 33, "GOLD"
-	lda gold
-	ldx #38
-	jsr put_num2
-	PUTS 42, "WOOD"
-	lda lumber
-	ldx #47
-	jsr put_num2
-	PUTS 51, "SWD"
+	lda #T_SWORDI
+	sta tbuf+20
 	lda sword
-	ldx #55
+	ldx #21
 	jsr put_num1
-	lda keyflag
-	beq :+
-	PUTS 58, "KEY"
-:	lda lvlup_t
-	beq :+
-	PUTS 12 + 32, "LEVEL UP!"
-:	rts
+	lda #T_SUN
+	ldx phase
+	cpx #2
+	bne :+
+	lda #T_MOON
+:	sta tbuf+24
+	; second row: a message, or the day count
+	lda msg_t
+	beq day
+	lda msg_id
+	asl a
+	tax
+	lda msg_text,x
+	ldy msg_text+1,x
+	ldx #32
+	jsr put_str
+	jmp stock
+day:
+	PUTS 32, "DAY"
+	lda days
+	ldx #36
+	jsr put_num2
+stock:
+	ldy #1
+:	sty tmp
+	tya
+	clc
+	adc #2
+	sta tmp3                ; icon tile
+	tya
+	sec
+	sbc #1
+	sta tmp2
+	asl a
+	clc
+	adc tmp2                ; (item - 1) * 3
+	clc
+	adc #32 + 10
+	tax
+	lda tmp3
+	sta tbuf,x
+	inx
+	lda inv,y
+	jsr put_num2
+	ldy tmp
+	iny
+	cpy #8
+	bne :-
+	rts
 .endproc
+
+MSG_WEAK    = 1
+MSG_BLOCKED = 2
+msg_text: .word 0, m_weak, m_blocked
+m_weak:    .asciiz "WEAK PICK"
+m_blocked: .asciiz "NO ROOM"
 
 ; --- full pages on nametable 1 ---
 
@@ -96,26 +145,90 @@
 .proc title_screen
 	lda #ST_TITLE
 	sta state
+	lda #0
+	jsr set_palette
 	jsr page_begin
-	PRINT $2400 + 6 * 32 + 11, "EMBERWATCH"
-	PRINT $2400 + 9 * 32 + 6, "REBUILD THE OUTPOST AND"
-	PRINT $2400 + 10 * 32 + 4, "PUSH BACK THE CORRUPTION"
-	PRINT $2400 + 15 * 32 + 11, "START: NEW GAME"
-	PRINT $2400 + 17 * 32 + 11, "SELECT: CONTINUE"
-	PRINT $2400 + 21 * 32 + 5, "D-PAD MOVE   B SWORD"
-	PRINT $2400 + 22 * 32 + 5, "A FIREBOLT  START HEAL"
-	PRINT $2400 + 23 * 32 + 5, "SELECT STATUS"
+	; the logo: ten big letters, four tiles each
+	ldx #0
+:	stx tmp
+	lda #$24
+	sta PPUADDR
+	txa
+	asl a
+	clc
+	adc #6 + 4 * 32         ; column 6 + 2n, row 4
+	sta PPUADDR
+	ldy tmp
+	lda logo_word,y
+	sta PPUDATA
+	clc
+	adc #1
+	sta PPUDATA
+	lda #$24
+	sta PPUADDR
+	lda tmp
+	asl a
+	clc
+	adc #6 + 5 * 32
+	sta PPUADDR
+	ldy tmp
+	lda logo_word,y
+	clc
+	adc #2
+	sta PPUDATA
+	adc #1
+	sta PPUDATA
+	ldx tmp
+	inx
+	cpx #10
+	bne :-
+	PRINT $2400 + 8 * 32 + 6, "MINE  CRAFT  SURVIVE"
+	PRINT $2400 + 11 * 32 + 9, "START: NEW WORLD"
+	PRINT $2400 + 13 * 32 + 9, "SELECT: CONTINUE"
+	lda #<title_scene
+	sta ptr
+	lda #>title_scene
+	sta ptr+1
+	lda #$24
+	sta nt_hi
+	lda #9
+	sta row0
+	lda #6
+	sta rows
+	jsr draw_blocks
+	bit PPUSTATUS
+	lda #$27
+	sta PPUADDR
+	lda #$C0
+	sta PPUADDR
+	lda #$FF
+	ldx #32
+:	sta PPUDATA
+	dex
+	bne :-
 	jsr page_end
 	jsr music_title
 	rts
 .endproc
 
+; first tile of each big letter: H O L L O W D E E P
+logo_word: .byte 167, 171, 175, 175, 171, 179, 183, 187, 187, 191
+
+; six rows of blocks: the surface, the ground, and a cave with a torch and a gem
+title_scene:
+	.byte 0, 2, 0, 1, 0, 0, 2, 0, 13, 0, 1, 2, 0, 0, 2, 0
+	.byte 5, 5, 5, 5, 5, 5, 5, 5, 16, 5, 5, 5, 5, 5, 5, 5
+	.byte 6, 6, 7, 6, 6, 6, 6, 8, 6, 6, 6, 7, 6, 6, 9, 6
+	.byte 6, 11, 11, 11, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 6, 6
+	.byte 11, 11, 10, 10, 15, 10, 10, 10, 10, 10, 10, 10, 9, 10, 11, 11
+	.byte 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11
+
 .proc game_over
 	lda #ST_OVER
 	sta state
 	jsr page_begin
-	PRINT $2400 + 11 * 32 + 11, "YOU FELL."
-	PRINT $2400 + 13 * 32 + 7, "THE THORNWOOD CLOSES IN."
+	PRINT $2400 + 11 * 32 + 12, "YOU FELL."
+	PRINT $2400 + 13 * 32 + 7, "THE DARK TAKES ITS TOLL."
 	PRINT $2400 + 17 * 32 + 9, "PRESS START TO RETURN"
 	jsr page_end
 	jsr music_stop
@@ -127,16 +240,16 @@
 	lda #ST_WIN
 	sta state
 	jsr page_begin
-	PRINT $2400 + 9 * 32 + 8, "SLICE COMPLETE"
-	PRINT $2400 + 12 * 32 + 5, "THE ASH WARDEN IS DEAD AND THE"
-	PRINT $2400 + 13 * 32 + 5, "EMBER BURNS ON AT EMBERWATCH."
-	PRINT $2400 + 17 * 32 + 8, "THANKS FOR PLAYING"
-	PRINT $2400 + 20 * 32 + 8, "PRESS START"
+	PRINT $2400 + 9 * 32 + 6, "THE CORE GUARDIAN FALLS"
+	PRINT $2400 + 12 * 32 + 5, "YOU BROKE THE SEAL AND REACHED"
+	PRINT $2400 + 13 * 32 + 5, "THE HEART OF HOLLOWDEEP."
+	PRINT $2400 + 17 * 32 + 6, "THANKS FOR PLAYING"
+	PRINT $2400 + 20 * 32 + 5, "PRESS START TO KEEP EXPLORING"
 	jsr page_end
 	jmp music_title
 .endproc
 
-; Text line helper for the status page: prints tbuf[0..31] at PPU address A (high) / X (low)
+; Text line helper for the pages: prints tbuf[0..31] at PPU address A (high) / X (low)
 .proc flush_line
 	bit PPUSTATUS
 	sta PPUADDR
@@ -150,167 +263,73 @@
 	rts
 .endproc
 
-.proc open_status
-	lda #ST_STATUS
-	sta state
-	jsr page_begin
-	PRINT $2400 + 3 * 32 + 12, "STATUS"
-	; each line is built in tbuf, then flushed
-	jsr clear_tbuf
-	PUTS 3, "LEVEL"
-	lda level
-	ldx #10
-	jsr put_num1
-	PUTS 14, "XP"
-	lda xp
-	ldx #17
-	jsr put_num2
-	lda #$24
-	ldx #<(5 * 32)
-	jsr flush_line
-	jsr clear_tbuf
-	PUTS 3, "HP"
-	lda hp
-	ldx #6
-	jsr put_num2
-	lda #'/'
-	sta tbuf+8
-	lda maxhp
-	ldx #9
-	jsr put_num2
-	PUTS 14, "MP"
-	lda mp
-	ldx #17
-	jsr put_num2
-	lda #'/'
-	sta tbuf+19
-	lda maxmp
-	ldx #20
-	jsr put_num2
-	lda #$24
-	ldx #<(7 * 32)
-	jsr flush_line
-	jsr clear_tbuf
-	PUTS 3, "GOLD"
-	lda gold
-	ldx #8
-	jsr put_num2
-	PUTS 14, "WOOD"
-	lda lumber
-	ldx #19
-	jsr put_num2
-	lda #$25
-	ldx #<(9 * 32)
-	jsr flush_line
-	jsr clear_tbuf
-	PUTS 3, "SWORD TIER"
-	lda sword
-	ldx #14
-	jsr put_num1
-	lda #$25
-	ldx #<(11 * 32)
-	jsr flush_line
-	jsr clear_tbuf
-	PUTS 3, "WOLVES SLAIN"
-	lda wolves
-	ldx #16
-	jsr put_num2
-	lda #$25
-	ldx #<(13 * 32)
-	jsr flush_line
-	jsr clear_tbuf
-	lda flags
-	and #F_HEAL
-	beq :+
-	PUTS 3, "SPELL: HEAL (START)"
-:	lda #$25
-	ldx #<(15 * 32)
-	jsr flush_line
-	jsr clear_tbuf
-	lda keyflag
-	beq :+
-	PUTS 3, "YOU CARRY THE CRYPT KEY"
-:	lda #$26
-	ldx #<(17 * 32)
-	jsr flush_line
-	PRINT $2400 + 24 * 32 + 6, "PRESS SELECT TO RETURN"
-	jmp page_end
-.endproc
-
-.proc status_frame
-	lda pad_new
-	and #(BTN_SELECT | BTN_B | BTN_START)
-	beq out
-	lda #0
-	sta PPUMASK
-	lda #%10001000
-	sta ppuctrl_v
-	sta PPUCTRL
-	lda #%00011110
-	sta PPUMASK
-	lda #ST_PLAY
-	sta state
-out:	rts
-.endproc
-
 ; --- starting and restarting ---
 
-.proc init_stats
+.proc init_game
 	lda #10
 	sta maxhp
 	sta hp
-	lda #4
-	sta maxmp
-	sta mp
-	lda #1
-	sta level
 	lda #0
-	sta xp
-	sta gold
-	sta lumber
+	sta pick
 	sta sword
-	sta keyflag
-	sta quest
-	sta wolves
+	sta sel
 	sta flags
-	sta shrine
-	sta lvlup_t
+	sta days
+	sta phase
+	sta clock
+	sta clock+1
+	ldx #15
+:	sta inv,x
+	dex
+	bpl :-
+	sta pal_shown
 	rts
 .endproc
 
-; puts the hero in the outpost, full health
+; the hero at the start of the world (or where the save left off), full of beans
 .proc start_world
 	lda #%10001000
 	sta ppuctrl_v
+	lda #0
+	sta hero_inv
+	sta hero_hurt
+	sta atk_t
+	sta msg_t
+	sta mine_prog
+	lda #ST_PLAY
+	sta state
+	jmp enter_room
+.endproc
+
+.proc new_game
+	jsr init_game
+	jsr gen_world
 	lda #112
 	sta hero_x
 	lda #176
 	sta hero_y
 	lda #1
 	sta hero_dir
-	lda #0
-	sta hero_inv
-	sta hero_hurt
-	sta atk_t
-	lda #ST_PLAY
-	sta state
-	lda #ROOM_OUTPOST
-	jsr enter_room
-	lda #1
-	sta hud_redo
-	rts
+	lda #START_GX
+	sta gx
+	lda #START_GY
+	sta gy
+	.ifdef START_ROOM
+	lda #START_ROOM & 7
+	sta gy
+	.endif
+	jmp start_world
 .endproc
 
 .proc title_frame
 	lda pad_new
 	and #BTN_START
 	beq :+
-	jsr init_stats
-	jmp start_world
+	jmp new_game
 :	lda pad_new
 	and #BTN_SELECT
 	beq out
-	jsr init_stats
+	jsr init_game
 	jsr load_game
 	bcc out
 	jmp start_world
@@ -323,11 +342,14 @@ out:	rts
 	beq out
 	lda maxhp
 	sta hp
-	lda maxmp
-	sta mp
-	lda gold
-	lsr a
-	sta gold
+	lda #112
+	sta hero_x
+	lda #176
+	sta hero_y
+	lda #START_GX
+	sta gx
+	lda #START_GY
+	sta gy
 	jmp start_world
 out:	rts
 .endproc
@@ -336,6 +358,111 @@ out:	rts
 	lda pad_new
 	and #BTN_START
 	beq out
-	jmp title_screen
+	lda #%10001000
+	sta ppuctrl_v
+	lda #ST_PLAY
+	sta state
+	jmp enter_room
 out:	rts
+.endproc
+
+; --- save block in PRG-RAM, after the world: magic, state, a sum ---
+
+SAVE_LEN = 28
+
+.proc save_game
+	lda #$A5
+	sta SAVE
+	lda hp
+	sta SAVE+1
+	lda pick
+	sta SAVE+2
+	lda sword
+	sta SAVE+3
+	lda sel
+	sta SAVE+4
+	lda flags
+	sta SAVE+5
+	lda days
+	sta SAVE+6
+	lda phase
+	sta SAVE+7
+	lda gx
+	sta SAVE+8
+	lda gy
+	sta SAVE+9
+	lda hero_x
+	sta SAVE+10
+	lda hero_y
+	sta SAVE+11
+	lda clock
+	sta SAVE+12
+	lda clock+1
+	sta SAVE+13
+	ldx #14
+:	lda inv,x
+	sta SAVE+13,x
+	dex
+	bne :-
+	jsr save_sum
+	sta SAVE+SAVE_LEN
+	rts
+.endproc
+
+; A = sum of SAVE+1 .. SAVE+SAVE_LEN-1
+.proc save_sum
+	lda #$5A
+	ldx #SAVE_LEN - 1
+:	clc
+	adc SAVE,x
+	dex
+	bne :-
+	rts
+.endproc
+
+; C set when a valid save was loaded
+.proc load_game
+	lda SAVE
+	cmp #$A5
+	bne bad
+	jsr save_sum
+	cmp SAVE+SAVE_LEN
+	bne bad
+	lda SAVE+1
+	sta hp
+	lda SAVE+2
+	sta pick
+	lda SAVE+3
+	sta sword
+	lda SAVE+4
+	sta sel
+	lda SAVE+5
+	sta flags
+	lda SAVE+6
+	sta days
+	lda SAVE+7
+	sta phase
+	lda SAVE+8
+	sta gx
+	lda SAVE+9
+	sta gy
+	lda SAVE+10
+	sta hero_x
+	lda SAVE+11
+	sta hero_y
+	lda SAVE+12
+	sta clock
+	lda SAVE+13
+	sta clock+1
+	ldx #14
+:	lda SAVE+13,x
+	sta inv,x
+	dex
+	bne :-
+	lda #1
+	sta hero_dir
+	sec
+	rts
+bad:	clc
+	rts
 .endproc

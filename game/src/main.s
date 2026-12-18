@@ -1,4 +1,4 @@
-; Emberwatch: an action-RPG for the NES (MMC3). The game logic lives in inc/.
+; Hollowdeep: a top-down mining and crafting game for the NES (MMC3). The game logic lives in inc/.
 .setcpu "6502"
 .include "inc/defs.s"
 
@@ -77,17 +77,13 @@ main_loop:
 	bne :+
 	jsr play_frame
 	jmp wait
-:	cmp #ST_DIALOG
+:	cmp #ST_CRAFT
 	bne :+
-	jsr dialog_frame
+	jsr craft_frame
 	jmp wait
 :	cmp #ST_TITLE
 	bne :+
 	jsr title_frame
-	jmp wait
-:	cmp #ST_STATUS
-	bne :+
-	jsr status_frame
 	jmp wait
 :	cmp #ST_OVER
 	bne :+
@@ -127,6 +123,7 @@ chr_banks: .byte 0, 2, 4, 5, 6, 7, 0, 1   ; R0..R5 CHR, R6/R7 PRG
 	lda state
 	cmp #ST_PLAY
 	bne out
+	jsr daynight_frame
 	jsr render
 	lda hud_redo
 	beq out
@@ -144,11 +141,29 @@ out:	rts
 	tya
 	pha
 	lda nmi_ready
-	beq done
+	bne :+
+	jmp done
+:
 	lda #0
 	sta OAMADDR
 	lda #>oam
 	sta OAMDMA
+	lda pal_dirty
+	beq nopal
+	bit PPUSTATUS
+	lda #$3F
+	sta PPUADDR
+	lda #$00
+	sta PPUADDR
+	ldx #0
+:	lda pal_buf,x
+	sta PPUDATA
+	inx
+	cpx #16
+	bne :-
+	lda #0
+	sta pal_dirty
+nopal:
 	lda hud_dirty
 	beq novq_hud
 	bit PPUSTATUS
@@ -206,23 +221,35 @@ done:
 .include "inc/world.s"
 .include "inc/hero.s"
 .include "inc/ents.s"
-.include "inc/npc.s"
+.include "inc/daynight.s"
+.include "inc/craft.s"
 .include "inc/screens.s"
 
 .segment "RODATA"
-; Metatiles: 0 grass, 1 tree, 2 water, 3 path, 4 wall, 5 crypt floor, 6 crypt brick, 7 door, 8 locked door
-mt_tl:    .byte 1, 2, 3, 4, 5, 6, 7,  8, 12
-mt_tr:    .byte 1, 2, 3, 4, 5, 6, 7,  9, 13
-mt_bl:    .byte 1, 2, 3, 4, 5, 6, 7, 10, 14
-mt_br:    .byte 1, 2, 3, 4, 5, 6, 7, 11, 15
-mt_pal:   .byte 0, 0, 1, 2, 3, 3, 3,  2,  2
-mt_solid: .byte 0, 1, 1, 0, 1, 0, 1,  0,  1
+; Blocks, see tools/blocks.py: tiles BASE+4N .. BASE+4N+3 make block N.
+BLOCK_BASE = 91
+NBLOCKS    = 19
+mt_tl:    .repeat NBLOCKS, i
+	.byte BLOCK_BASE + 4 * i
+	.endrepeat
+mt_tr:    .repeat NBLOCKS, i
+	.byte BLOCK_BASE + 4 * i + 1
+	.endrepeat
+mt_bl:    .repeat NBLOCKS, i
+	.byte BLOCK_BASE + 4 * i + 2
+	.endrepeat
+mt_br:    .repeat NBLOCKS, i
+	.byte BLOCK_BASE + 4 * i + 3
+	.endrepeat
+;                  grass tall tree water sand dirt stone coal iron crys cfl  cwall plnk bnch furn torch stair gate brick
+mt_pal:   .byte    0,    0,   0,   1,    2,   2,   3,    3,   2,   1,   3,   3,    2,   2,   3,   2,    3,    1,   3
+mt_solid: .byte    0,    0,   1,   1,    0,   0,   1,    1,   1,   1,   0,   1,    1,   1,   1,   0,    0,    1,   1
 
-.include "rooms.inc"
+.include "world.inc"
 .include "music.inc"
 
 palette:
-	.byte $0F, $1A, $2A, $07,  $0F, $21, $11, $31,  $0F, $17, $27, $37,  $0F, $00, $10, $30
+	.byte $0F, $09, $19, $29,  $0F, $02, $12, $32,  $0F, $06, $17, $37,  $0F, $00, $10, $30
 	.byte $0F, $27, $16, $07,  $0F, $2A, $1A, $0A,  $0F, $25, $14, $03,  $0F, $00, $10, $30
 
 .segment "VECTORS"

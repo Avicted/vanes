@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pixel-grid text -> 8 KiB CHR binary.
+"""Pixel-grid text -> 8 KiB CHR binary. Usage: chr.py OUT.chr SRC.txt [SRC.txt...]
 
 Blocks start with `@INDEX WxH` (INDEX is the first 8x8 tile, 0-511; W and H are multiples of 8), followed by
 H rows of W characters in 0-3. Tiles of a block are stored left-to-right, top-to-bottom. `#` starts a comment.
@@ -28,14 +28,15 @@ FONT = {
     '>': '08 04 02 01 02 04 08', '<': '0A 1F 1F 1F 0E 04 00',
 }
 
-def main(src, dst):
+def main(dst, *srcs):
     chr_data = bytearray(8192)
     for ch, rows in FONT.items():
         for y, hexv in enumerate(rows.split()):
             b = int(hexv, 16) << 2
             chr_data[ord(ch) * 16 + y] = b
             chr_data[ord(ch) * 16 + 8 + y] = b
-    lines = [l.split('#')[0].strip() for l in open(src)]
+    lines = [l.split('#')[0].strip() for src in srcs for l in open(src)]
+    src = ' '.join(srcs)
     i = 0
     while i < len(lines):
         if not lines[i]:
@@ -62,4 +63,4 @@ def main(src, dst):
     open(dst, 'wb').write(chr_data)
 
 if __name__ == '__main__':
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:])

@@ -44,25 +44,39 @@ $(foreach v,$(VARIANTS),$(eval $(call VARIANT_RULES,$(v))))
 
 .DEFAULT_GOAL := help
 
-## help: list the targets
+## help: list the targets (this menu, alphabetical)
 .PHONY: help
 help:
-	@grep -hE '^## ' Makefile | sed -E 's/^## ([^:]+): (.*)/  \1\t\2/' | column -t -s "$$(printf '\t')"
+	@printf '\033[1mvanes\033[0m: make <target>\n\n'
+	@grep -hE '^## [A-Za-z0-9_-]+: ' Makefile | LC_ALL=C sort -t: -k1,1 | \
+		awk -F': ' '{ name = substr($$1, 4); d = $$0; sub(/^[^:]*: /, "", d); \
+		printf "  \033[36m%-14s\033[0m %s\n", name, d }'
 
-## game: build the Emberwatch NES game into build/game/emberwatch.nes (needs ca65/ld65, see game/Makefile)
+## autoplay: a bot plays Hollowdeep from the title to the ending in the window, silently (replay cached in build/game/)
+.PHONY: autoplay
+autoplay: game headless window
+	@set -e; d=build/game/autoplay; mkdir -p $$d; cp build/game/hollowdeep.nes $$d/play.nes; \
+	if [ ! -s build/game/autoplay.replay ] || [ build/game/hollowdeep.nes -nt build/game/autoplay.replay ]; then \
+		echo "recording the bot's playthrough..."; cp build/game/hollowdeep.nes $$d/rec.nes; \
+		python3 game/tools/bot.py $$d/rec.nes build/game/labels.txt build/gcc/vanes-headless build/game/world.inc \
+			build/game/autoplay.replay; \
+	fi; \
+	build/gcc/vanes $$d/play.nes --replay build/game/autoplay.replay
+
+## game: build the Hollowdeep NES game into build/game/hollowdeep.nes (needs ca65/ld65, see game/Makefile)
 .PHONY: game
 game:
 	$(MAKE) -C game
 
-## play: build the game and the window frontend, then play Emberwatch
+## play: build the game and the window frontend, then play Hollowdeep
 .PHONY: play
 play: game window
-	build/gcc/vanes build/game/emberwatch.nes
+	build/gcc/vanes build/game/hollowdeep.nes
 
 ## game-test: build the game and run it headless with scripted input; fails if the picture does not change
 .PHONY: game-test
 game-test: game headless
-	@game/test.sh build/game/emberwatch.nes build/game/labels.txt build/gcc/vanes-headless build/game-test
+	@game/test.sh build/game/hollowdeep.nes build/game/labels.txt build/gcc/vanes-headless build/game-test
 
 ## headless: build build/gcc/vanes-headless (no window, no raylib)
 .PHONY: headless

@@ -60,12 +60,13 @@ after the run (hexadecimal); `game/test.sh` uses both to script and check the bu
 reference log before every instruction (neither file is included; get them from the nestest
 distribution).
 
-## Emberwatch
+## Hollowdeep
 
-`game/` holds Emberwatch, an original action-RPG for the NES (ca65, MMC3): an outpost, the Thornwood, a crypt and a
-boss. `make game` builds `build/game/emberwatch.nes` (needs ca65/ld65), `make play` opens it, `make game-test` runs the
-scripted checks, and the menu gets a "Play Emberwatch" entry once the ROM exists. See `game/ROADMAP.md` for controls,
-status and what is untested.
+`game/` holds Hollowdeep, an original top-down mining-and-crafting game for the NES (ca65, MMC3, battery save): a
+generated surface of forests, lakes and stone outcrops, a cave network below it, day and night with creatures, a crafting
+tree from wood to a crystal pickaxe, and a sealed core with a guardian. `make game` builds `build/game/hollowdeep.nes`
+(needs ca65/ld65), `make play` opens it, `make game-test` runs the scripted checks, `make autoplay` watches a bot beat the game silently, and the menu gets a "Play Hollowdeep"
+entry once the ROM exists. See `game/ROADMAP.md` for controls, status and what is untested.
 
 ## Which library does what
 

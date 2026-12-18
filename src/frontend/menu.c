@@ -14,8 +14,8 @@
 #include <unistd.h>
 
 #define MAX_ITEMS 768
-// Where `make game` puts the Emberwatch ROM, relative to the working directory.
-#define EMBER_ROM "build/game/emberwatch.nes"
+// Where `make game` puts the Hollowdeep ROM, relative to the working directory.
+#define GAME_ROM  "build/game/hollowdeep.nes"
 #define LABEL_CAP 272
 #define MAX_DEPTH 8
 
@@ -38,7 +38,7 @@ typedef enum
 	IT_BACK,
 	IT_RESUME,
 	IT_OPEN,
-	IT_EMBER, // the bundled Emberwatch game, when its ROM has been built
+	IT_GAME, // the bundled Hollowdeep game, when its ROM has been built
 	IT_RECENT,
 	IT_STATES,
 	IT_RESET,
@@ -360,9 +360,9 @@ build_items(menu_t *m, const app_t *app)
 			add(m, IT_RESUME, 0, "Resume");
 		}
 		add(m, IT_OPEN, 0, "Open ROM...");
-		if (access(EMBER_ROM, R_OK) == 0)
+		if (access(GAME_ROM, R_OK) == 0)
 		{
-			add(m, IT_EMBER, 0, "Play Emberwatch");
+			add(m, IT_GAME, 0, "Play Hollowdeep");
 		}
 		add(m, IT_RECENT, 0, "Recent ROMs >");
 		if (have_game)
@@ -609,8 +609,8 @@ activate(menu_t *m, app_t *app, const item_t *it, int dir)
 			browse_start(m, app, BROWSE_ROM, cfg->last_dir);
 		}
 		break;
-	case IT_EMBER:
-		if (enter && game_open(app, EMBER_ROM))
+	case IT_GAME:
+		if (enter && game_open(app, GAME_ROM))
 		{
 			app->paused = false;
 			menu_close(m, app);

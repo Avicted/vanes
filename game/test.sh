@@ -1,14 +1,18 @@
 #!/bin/sh
-# Scripted checks for Emberwatch: runs the ROM headless with button scripts and memory pokes, and reads game
+# Scripted checks for Hollowdeep: runs the ROM headless with button scripts and memory pokes, and reads game
 # state back with --peek. Usage: game/test.sh ROM LABELS HEADLESS OUTDIR
-ROM=$1 LABELS=$2 RUN=$3 OUT=$4
+SRC_ROM=$1 LABELS=$2 RUN=$3 OUT=$4
 mkdir -p "$OUT"
 fails=0
+# The game saves all the time and the battery file lives next to the ROM: work on a private copy.
+priv=$(mktemp -d)
+ROM=$priv/test.nes
+cp "$SRC_ROM" "$ROM"
 
 addr() { awk -v n=".$1" '$3 == n { sub(/^00/, "", $2); print $2 }' "$LABELS"; }
 hex()  { printf '%X' "$1"; }
-slot() { hex $((0x$(addr "$1") + $2)); }     # address of entity slot N of array NAME
-peek() { echo "$1" | awk -v a="$2" '$1 == "peek" && toupper($2) == toupper(a) { print $4 }'; }
+inv()  { hex $((0x$(addr inv) + $1)); }            # address of item N's count
+ent()  { hex $((0x$(addr "$1") + $2)); }           # address of entity slot N of array NAME
 
 run() { # frames press pokes peekaddrs [extra args]
 	frames=$1 press=$2 pokes=$3 peeks=$4
@@ -22,86 +26,104 @@ check() { # name actual expected
 }
 
 START="10:S,12:"
+GX=$(addr gx) GY=$(addr gy) HX=$(addr hero_x) HY=$(addr hero_y) STATE=$(addr state) HP=$(addr hp)
+SEL=$(addr sel) PICK=$(addr pick) SWORD=$(addr sword) PHASE=$(addr phase) PSHOWN=$(addr pal_shown) FLAGS=$(addr flags)
+RB=$(addr room_buf)
+# the start screen is (1,2): world address of the block below the hero (7,12) and of the tree above (7,7)
+BELOW=6F17 TREE=6D37
+WOOD=1 STONE=2 PLANK=6 BENCH=13 COOKED=10
 
 # 1. the d-pad moves the picture
 a=$("$RUN" "$ROM" --frames 60 --press "$START" --ppm "$OUT/idle.ppm" | grep picture)
 b=$("$RUN" "$ROM" --frames 60 --press "$START,30:R" --ppm "$OUT/moved.ppm" | grep picture)
 [ "$a" != "$b" ] && echo "ok:   pressing the d-pad changes the picture" || { echo "FAIL: d-pad changed nothing"; fails=$((fails + 1)); }
 
-# 2. walking through the east doorway changes the room (outpost 0 -> glade 1)
-out=$(run 300 "$START,60:U,110:,111:R,230:" "" "$(addr room_id)")
-check "doorway east leads to the next room" "$(val "$out" "$(addr room_id)")" "01"
+# 2. walking off the east edge loads the next screen
+out=$(run 90 "$START,40:R,45:" "25:$HX=F0,25:$HY=60" "$GX,$GY")
+check "east edge leads to screen (2,2)" "$(val "$out" "$GX")$(val "$out" "$GY")" "0202"
 
-# 3. kill a slime: experience and a drop appear
-T=$(addr e_type)
-pokes="25:$(slot e_type 3)=1,25:$(slot e_x 3)=70,25:$(slot e_y 3)=C0,25:$(slot e_hp 3)=2,24:$(addr sword)=3"
-out=$(run 60 "$START,30:B,32:" "$pokes" "$(addr xp),$(slot e_type 3)")
-check "slime gives experience" "$(val "$out" "$(addr xp)")" "01"
-drop=$(val "$out" "$(slot e_type 3)")
-case $drop in 06|07|08) echo "ok:   slime dropped an item ($drop)";; *) echo "FAIL: no drop (slot type $drop)"; fails=$((fails + 1));; esac
+# 3. holding B in front of a tree chops it: three wood, the tree is gone
+out=$(run 200 "$START,30:U,70:,75:B" "" "$(inv $WOOD),$TREE")
+check "chopping a tree gives 3 wood" "$(val "$out" "$(inv $WOOD)")" "03"
+check "the tree turns to grass in the world" "$(val "$out" "$TREE")" "00"
+"$RUN" "$ROM" --frames 200 --press "$START,30:U,70:,75:B" --ppm "$OUT/chopped.ppm" >/dev/null
 
-# 4. level up from scripted kills (six slimes, one sword hit each)
-pokes="24:$(addr sword)=3"
-press="$START"
-for i in 0 1 2 3 4 5; do
-	f=$((25 + i * 30))
-	s=$((i % 8 + 3))
-	pokes="$pokes,$f:$(slot e_type $s)=1,$f:$(slot e_x $s)=70,$f:$(slot e_y $s)=C0,$f:$(slot e_hp $s)=2"
-	press="$press,$((f + 5)):B,$((f + 7)):"
-done
-out=$(run 240 "$press" "$pokes" "$(addr level),$(addr maxhp)")
-check "six kills reach level 2" "$(val "$out" "$(addr level)")" "02"
-check "level up raises max HP" "$(val "$out" "$(addr maxhp)")" "0C"
+# 4. crafting: Start opens the page, A turns one wood into two planks
+out=$(run 80 "$START,30:S,32:,40:A,42:" "25:$(inv $WOOD)=2" "$(inv $WOOD),$(inv $PLANK),$STATE")
+check "planks crafted from wood" "$(val "$out" "$(inv $PLANK)")" "02"
+check "crafting used one wood" "$(val "$out" "$(inv $WOOD)")" "01"
+check "the crafting page is open" "$(val "$out" "$STATE")" "02"
+"$RUN" "$ROM" --frames 80 --press "$START,30:S,32:" --poke "25:$(inv $WOOD)=2" --ppm "$OUT/craft.ppm" >/dev/null
 
-# 5. quest turn-in: five wolves slain, report to the captain
-pokes="20:$(addr quest)=1,20:$(addr wolves)=5"
-out=$(run 90 "$START,20:U,40:,50:B,52:" "$pokes" "$(addr quest),$(addr gold),$(addr state)")
-check "captain accepts five wolves" "$(val "$out" "$(addr quest)")" "02"
-check "turn-in pays 20 gold" "$(val "$out" "$(addr gold)")" "14"
+# 5. placing a block: a stone goes into the world below the hero and out of the inventory
+pokes="25:$(inv $STONE)=5,25:$SEL=2"
+out=$(run 50 "$START,30:A,32:" "$pokes" "$BELOW,$(inv $STONE)")
+check "stone placed in the world" "$(val "$out" "$BELOW")" "06"
+check "placing used one stone" "$(val "$out" "$(inv $STONE)")" "04"
 
-# 6. the boss dies: jump into the crypt's last room (gx/gy poked, then walk off the neighbour), one hit with 1 HP left
-pokes="15:$(addr gx)=2,15:$(addr gy)=6,15:$(addr hero_y)=D0,24:$(addr sword)=3,40:$(slot e_hp 0)=1,40:$(slot e_x 0)=60,40:$(slot e_y 0)=10"
-out=$(run 120 "$START,20:D,22:,45:B,47:" "$pokes" "$(addr room_id),$(addr flags),$(addr state)")
-check "the last crypt room is the boss room" "$(val "$out" "$(addr room_id)")" "12"
-check "killing the Ash Warden sets the quest flag" "$(val "$out" "$(addr flags)")" "08"
-check "the victory message opens" "$(val "$out" "$(addr state)")" "02"
+# 6. mining stone needs a pickaxe
+out=$(run 120 "$START,30:A,32:,40:B,75:" "$pokes" "$BELOW,$(inv $STONE)")
+check "bare hands cannot break stone" "$(val "$out" "$BELOW")" "06"
+out=$(run 120 "$START,30:A,32:,40:B,75:" "$pokes,35:$PICK=1" "$BELOW,$(inv $STONE)")
+# (holding B goes on to mine the dirt underneath, so the cell is dirt or grass by now)
+v=$(val "$out" "$BELOW"); [ "$v" = 05 ] || [ "$v" = 00 ] && v=broken
+check "a wooden pickaxe breaks stone" "$v" "broken"
+check "the stone comes back" "$(val "$out" "$(inv $STONE)")" "05"
 
-# 7. the smith sells a sword upgrade for gold and wood
-pokes="20:$(addr gold)=32,20:$(addr lumber)=1E"
-out=$(run 190 "$START,20:L,50:,51:U,106:,107:L,119:,125:B,127:,135:A,137:" "$pokes" "$(addr sword),$(addr gold),$(addr lumber)")
-check "smith upgrades the sword" "$(val "$out" "$(addr sword)")" "01"
-check "smith takes 10 gold" "$(val "$out" "$(addr gold)")" "28"
-check "smith takes 5 wood" "$(val "$out" "$(addr lumber)")" "19"
+# 7. a workbench is needed for tools; with one near, a wood pickaxe is crafted (recipe 3: three downs)
+pokes="25:$(inv $PLANK)=9"
+out=$(run 120 "$START,30:S,32:,40:D,42:,45:D,47:,50:D,52:,60:A,62:" "$pokes" "$PICK")
+check "no workbench, no pickaxe" "$(val "$out" "$PICK")" "00"
+pokes="$pokes,25:$(inv $BENCH)=1,25:$SEL=D"
+out=$(run 160 "$START,30:A,32:,40:S,42:,50:D,52:,55:D,57:,60:D,62:,70:A,72:" "$pokes" "$PICK,$(inv $PLANK)")
+check "workbench nearby: wood pickaxe crafted" "$(val "$out" "$PICK")" "01"
+check "the pickaxe cost three planks" "$(val "$out" "$(inv $PLANK)")" "06"
 
-# 8. the priestess teaches Heal
-pokes="20:$(addr gold)=32"
-out=$(run 200 "$START,20:R,75:,76:U,131:,135:B,137:,145:A,147:" "$pokes" "$(addr flags),$(addr gold)")
-check "priestess teaches the heal spell" "$(val "$out" "$(addr flags)")" "01"
-check "the lesson costs 10 gold" "$(val "$out" "$(addr gold)")" "28"
+# 8. eating cooked meat heals three hearts
+out=$(run 50 "$START,30:A,32:" "25:$HP=4,25:$(inv $COOKED)=1,25:$SEL=A" "$HP,$(inv $COOKED)")
+check "cooked meat heals 6" "$(val "$out" "$HP")" "0A"
+check "the meat is eaten" "$(val "$out" "$(inv $COOKED)")" "00"
 
-# 9. fire bolt costs 2 MP and kills a slime in line
-pokes="25:$(slot e_type 3)=1,25:$(slot e_x 3)=70,25:$(slot e_y 3)=C0,25:$(slot e_hp 3)=2"
-out=$(run 60 "$START,30:A,32:" "$pokes" "$(addr mp),$(addr xp)")
-check "fire bolt spends 2 MP" "$(val "$out" "$(addr mp)")" "02"
-check "fire bolt kills the slime" "$(val "$out" "$(addr xp)")" "01"
+# 9. night: the palette changes and wolves come; torches keep them away
+slots=""
+for s in 0 1 2 3 4 5 6 7 8 9 10 11; do slots="$slots,$(ent e_type $s)"; done
+slots=${slots#,}
+out=$(run 400 "$START" "25:$PHASE=2" "$PSHOWN,$slots")
+check "the night palette is up" "$(val "$out" "$PSHOWN")" "02"
+wolves=$(echo "$out" | awk '$1 == "peek" && $4 == "02"' | wc -l)
+[ "$wolves" -ge 1 ] && echo "ok:   wolves spawn at night ($wolves)" || { echo "FAIL: no wolves at night"; fails=$((fails + 1)); }
+t="25:$PHASE=2,25:$(hex $((0x$RB + 52)))=F,25:$(hex $((0x$RB + 59)))=F,25:$(hex $((0x$RB + 164)))=F,25:$(hex $((0x$RB + 171)))=F"
+out=$(run 400 "$START" "$t" "$slots")
+wolves=$(echo "$out" | awk '$1 == "peek" && $4 == "02"' | wc -l)
+check "torches keep the wolves away" "$wolves" "0"
+"$RUN" "$ROM" --frames 150 --press "$START" --poke "25:$PHASE=2" --ppm "$OUT/night.ppm" >/dev/null
 
-# 10. Select opens the status page and Select closes it again
-out=$(run 40 "$START,20:E,22:" "" "$(addr state)")
-check "Select opens the status page" "$(val "$out" "$(addr state)")" "03"
-"$RUN" "$ROM" --frames 40 --press "$START,20:E,22:" --ppm "$OUT/status.ppm" >/dev/null
-out=$(run 60 "$START,20:E,22:,40:E,42:" "" "$(addr state)")
-check "Select closes the status page" "$(val "$out" "$(addr state)")" "01"
+# 10. stairs lead down into the caves
+out=$(run 60 "$START" "25:$(hex $((0x$RB + 183)))=10" "$GY,$HY")
+check "stairs lead to the caves" "$(val "$out" "$GY")" "05"
+"$RUN" "$ROM" --frames 60 --press "$START" --poke "25:$(hex $((0x$RB + 183)))=10" --ppm "$OUT/cave.ppm" >/dev/null
 
-# 11. resting at the shrine saves, and Continue on the title screen loads it. The battery file lives next to the ROM,
-# so this runs on a private copy and never touches a save from real play.
-priv=$(mktemp -d)
-cp "$ROM" "$priv/save-test.nes"
-pokes="20:$(addr gold)=32,20:$(addr level)=3"
-"$RUN" "$priv/save-test.nes" --frames 170 --press "$START,20:R,75:,76:U,131:,135:B,137:,145:B,147:" --poke "$pokes" >/dev/null
-out=$("$RUN" "$priv/save-test.nes" --frames 40 --press "10:E,12:" --peek "$(addr level),$(addr gold)" | grep -E '^(peek|after)')
-check "Continue restores a saved game" "$(val "$out" "$(addr level)")" "03"
+# 11. the core gate yields to a crystal pickaxe
+GATE=7DF1
+pokes="25:$GX=2,25:$GY=7,25:$HX=F0,25:$HY=6C,25:$PICK=4,25:$SWORD=3,25:$HP=0A"
+out=$(run 300 "$START,30:R,32:,50:,60:B" "$pokes" "$GX,$GATE")
+check "the boss screen is entered" "$(val "$out" "$GX")" "03"
+check "a crystal pickaxe opens the gate" "$(val "$out" "$GATE")" "0A"
 
-# 12. sound: the WAV dump is not silent
+# 12. the Core Guardian dies to the sword and the win screen opens (the boss is poked to 1 HP and moved next to the hero)
+pokes="25:$GX=2,25:$GY=7,25:$HX=F0,25:$HY=6C,25:$PICK=4,25:$SWORD=3,25:$HP=0A,110:$HX=28,120:$(ent e_hp 0)=1,120:$(ent e_x 0)=40,120:$(ent e_y 0)=64"
+out=$(run 200 "$START,30:R,32:,50:,60:B,100:,125:B,127:" "$pokes" "$FLAGS,$STATE")
+check "the Core Guardian dies and sets the flag" "$(val "$out" "$FLAGS")" "08"
+check "the win screen opens" "$(val "$out" "$STATE")" "05"
+"$RUN" "$ROM" --frames 200 --press "$START,30:R,32:,50:,60:B,100:,125:B,127:" --poke "$pokes" --ppm "$OUT/win.ppm" >/dev/null
+
+# 13. the world persists: chop a tree, quit, continue and find the tree gone and the wood kept
+"$RUN" "$ROM" --frames 200 --press "$START,30:U,70:,75:B" >/dev/null
+out=$("$RUN" "$ROM" --frames 40 --press "10:E,12:" --peek "$(inv $WOOD),$TREE" | grep -E '^(peek|after)')
+check "continue restores the wood" "$(val "$out" "$(inv $WOOD)")" "03"
+check "continue restores the chopped tree" "$(val "$out" "$TREE")" "00"
+
+# 14. sound: the WAV dump is not silent
 "$RUN" "$ROM" --frames 300 --press "$START,100:B,102:" --wav "$OUT/game.wav" >/dev/null
 peak=$(python3 -I - "$OUT/game.wav" <<'PY'
 import sys, wave, array

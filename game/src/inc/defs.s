@@ -27,39 +27,71 @@ BTN_RIGHT  = $01
 ; game states
 ST_TITLE  = 0
 ST_PLAY   = 1
-ST_DIALOG = 2
-ST_STATUS = 3
+ST_CRAFT  = 2
 ST_OVER   = 4
 ST_WIN    = 5
 
 ; entity types
 E_NONE  = 0
-E_SLIME = 1
-E_WOLF  = 2
-E_CULT  = 3
-E_BOLT  = 4      ; hero fire bolt
+E_SLIME = 1      ; aux 0: grazer (passive, drops meat), aux 1: cave slime (hostile)
+E_WOLF  = 2      ; night stalker, also lurks in caves
+E_CULT  = 3      ; cave spitter (ranged)
+E_BOLT  = 4      ; unused
 E_EBOLT = 5      ; enemy bolt
-E_GOLD  = 6
-E_WOOD  = 7
+E_MEAT  = 6      ; pickups
+E_COAL  = 7
 E_HEART = 8
-E_KEY   = 9
-E_NPC   = 10
 E_BOSS  = 11
 NENT    = 12
 
 ; progress flags
-F_HEAL      = $01
-F_KEY_TAKEN = $02
-F_DOOR      = $04
 F_BOSS      = $08
 
-; dialog kinds
-DK_MSG    = 0
-DK_SMITH  = 1
-DK_PRIEST = 2
-DK_WIN    = 3
+; items (inventory index, HUD icon tile = item + 2)
+I_WOOD = 1
+I_STONE = 2
+I_COAL = 3
+I_IRON = 4
+I_CRYSTAL = 5
+I_PLANK = 6
+I_INGOT = 7
+I_TORCH = 8
+I_MEAT = 9
+I_COOKED = 10
+I_DIRT = 11
+I_SAND = 12
+I_BENCH = 13
+I_FURNACE = 14
+NITEMS = 15
 
-SAVE = $6000     ; battery-backed PRG-RAM
+; blocks (tools/blocks.py)
+B_GRASS = 0
+B_TALL = 1
+B_TREE = 2
+B_WATER = 3
+B_SAND = 4
+B_DIRT = 5
+B_STONE = 6
+B_COAL = 7
+B_IRON = 8
+B_CRYSTAL = 9
+B_CFLOOR = 10
+B_CWALL = 11
+B_PLANKS = 12
+B_BENCH = 13
+B_FURNACE = 14
+B_TORCH = 15
+B_STAIRS = 16
+B_GATE = 17
+B_BRICK = 18
+
+; the world lives in battery PRG-RAM: surface 96x56 blocks, caves 64x42, then the save block
+WORLD   = $6000
+WORLD_C = $7500
+SAVE    = $7F80
+
+SURF_W = 96
+CAVE_W = 64
 
 .segment "ZEROPAGE"
 nmi_ready: .res 1
@@ -74,6 +106,7 @@ hud_redo:  .res 1
 vq_n:      .res 1
 oam_pos:   .res 1
 rot:       .res 1
+pal_dirty: .res 1
 ; hero
 hero_x:    .res 1
 hero_y:    .res 1
@@ -83,33 +116,39 @@ hero_inv:  .res 1
 hero_hurt: .res 1
 hero_kb:   .res 1
 atk_t:     .res 1
-; stats and progress
 hp:        .res 1
 maxhp:     .res 1
-mp:        .res 1
-maxmp:     .res 1
-level:     .res 1
-xp:        .res 1
-gold:      .res 1
-lumber:    .res 1
-sword:     .res 1
-keyflag:   .res 1
-quest:     .res 1
-wolves:    .res 1
+pick:      .res 1       ; pickaxe tier 0-4
+sword:     .res 1       ; sword tier 0-3
+sel:       .res 1       ; selected item
 flags:     .res 1
-shrine:    .res 1
-lvlup_t:   .res 1
-; world
-room_id:   .res 1
+days:      .res 1
+phase:     .res 1       ; 0 day, 1 dusk, 2 night, 3 dawn
+clock:     .res 2       ; frames into the phase
+pal_shown: .res 1
+msg_t:     .res 1
+msg_id:    .res 1
+; screen change bookkeeping
+ogx:       .res 1
+ogy:       .res 1
+ohx:       .res 1
+ohy:       .res 1
+; mining
+mine_idx:  .res 1
+mine_prog: .res 1
+mine_on:   .res 1
+; the screen on view
 gx:        .res 1
 gy:        .res 1
+scr:       .res 2       ; address of the screen's top-left block in the world
 blk_id:    .res 1
 blk_idx:   .res 1
-; dialog
-dlg_kind:  .res 1
-dlg_npc:   .res 1
+; crafting page
+cur:       .res 1
+near:      .res 1       ; bit 0 workbench close, bit 1 furnace close
 ; scratch
 ptr:       .res 2
+ptr2:      .res 2
 tmp:       .res 1
 tmp2:      .res 1
 tmp3:      .res 1
@@ -144,16 +183,21 @@ snd0:      .res 1
 snd1:      .res 1
 snd2:      .res 1
 snd3:      .res 1
+nt_hi:     .res 1       ; draw_blocks: target nametable (high byte), first block row, rows
+row0:      .res 1
+rows:      .res 1
 
 .segment "OAM"
 oam: .res 256
 
 .segment "BSS"
-room_buf:  .res 256       ; 16x14 metatile ids; the last 32 bytes stay zero (open ground)
+room_buf:  .res 256       ; the 16x14 blocks of the screen on view (a copy: edits go to the world as well)
 attrbuf:   .res 64
+inv:       .res 16        ; item counts
+pal_buf:   .res 16        ; background palettes the NMI copies out
 tbuf:      .res 64        ; text scratch, also the HUD rows while they are built
 hud_buf:   .res 64        ; what the NMI copies into the status bar
-vq_buf:    .res 24        ; VRAM patches: address high, address low, tile
+vq_buf:    .res 48        ; VRAM patches: address high, address low, value
 e_type:    .res 16
 e_x:       .res 16
 e_y:       .res 16
