@@ -92,8 +92,8 @@ out:	rts
 
 pal_sets:
 	.byte $0F, $09, $19, $29,  $0F, $02, $12, $32,  $0F, $06, $17, $37,  $0F, $00, $10, $30
-	.byte $0F, $08, $18, $28,  $0F, $02, $11, $21,  $0F, $06, $16, $27,  $0F, $00, $10, $20
-	.byte $0F, $01, $0B, $1B,  $0F, $01, $02, $21,  $0F, $06, $08, $27,  $0F, $0F, $00, $20
+	.byte $0F, $08, $18, $28,  $0F, $02, $11, $21,  $0F, $06, $17, $27,  $0F, $00, $10, $20
+	.byte $0F, $01, $0B, $1B,  $0F, $01, $02, $21,  $0F, $06, $07, $27,  $0F, $0F, $00, $10
 
 ; C set when block A lies within thr cells (both axes) of cell (tmp,tmp2) on the screen
 .proc near_block
@@ -128,7 +128,7 @@ loop:
 	rts
 next:
 	inx
-	cpx #224
+	cpx #208
 	bne loop
 	clc
 	rts
@@ -144,7 +144,7 @@ again:
 	sta tmp
 	jsr rand
 	and #15
-	cmp #14
+	cmp #13
 	bcs retry
 	sta tmp2
 	asl a

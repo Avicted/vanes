@@ -1,267 +1,325 @@
 #!/usr/bin/env python3
-"""Block art for the map: draws every 16x16 block procedurally (fixed seed) and writes chr.py blocks.
+"""Block art for the map, drawn with fixed coordinates (nothing random), plus the title logo and crack stages.
 
-Pixel values are palette indices 0-3; the meaning of 1-3 depends on the palette the block uses (see PAL in
-main.s): 0 is always the black outline colour. Block N occupies CHR tiles BASE+4N .. BASE+4N+3.
-Usage: blocks.py OUT.txt
+Pixel values are palette indices 0-3; the meaning of 1-3 depends on the palette the block uses (see mt_pal in
+main.s): 0 is always the black outline colour. Light comes from the upper left. Block N occupies CHR tiles
+BASE+4N .. BASE+4N+3. Usage: blocks.py OUT.txt
 """
 import math
+import os
 import random
 import sys
 
-sys.path.insert(0, __import__('os').path.dirname(__file__))
-from chr import FONT
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import font
 
-BASE = 91
+BASE = 128
 S = 16
+
 
 def grid(fill):
     return [[fill] * S for _ in range(S)]
 
-def speckle(g, rng, n, val, only=None):
-    for _ in range(n):
-        x, y = rng.randrange(S), rng.randrange(S)
-        if only is None or g[y][x] == only:
-            g[y][x] = val
 
-def blob(g, x, y, w, h, val):
-    for j in range(h):
-        for i in range(w):
-            # trim the corners of anything wider than two pixels
-            if w > 2 and h > 2 and (i in (0, w - 1)) and (j in (0, h - 1)):
-                continue
-            if 0 <= x + i < S and 0 <= y + j < S:
-                g[y + j][x + i] = val
+def put(g, pts, v):
+    for x, y in pts:
+        g[y % S][x % S] = v
 
-def cells(rng, n):
-    """Voronoi seeds, wrapped so the block tiles seamlessly."""
-    pts = [(rng.randrange(S), rng.randrange(S)) for _ in range(n)]
-    def owner(x, y):
-        best, bi = 1e9, 0
-        for i, (px, py) in enumerate(pts):
-            dx = min(abs(x - px), S - abs(x - px))
-            dy = min(abs(y - py), S - abs(y - py))
-            d = dx * dx + dy * dy
-            if d < best:
-                best, bi = d, i
-        return bi
-    return pts, [[owner(x, y) for x in range(S)] for y in range(S)]
 
-def rock(rng, base, border, light, n=6):
-    """Cracked rock: cell borders in `border`, a highlight on each cell's top-left edge."""
-    g = grid(base)
-    pts, own = cells(rng, n)
-    for y in range(S):
-        for x in range(S):
-            o = own[y][x]
-            if own[y][(x + 1) % S] != o or own[(y + 1) % S][x] != o:
-                g[y][x] = border
-            elif own[y][(x - 1) % S] != o or own[(y - 1) % S][x] != o:
-                g[y][x] = light
-    return g
-
-def box(g, x0, y0, x1, y1, val):
+def box(g, x0, y0, x1, y1, v):
     for y in range(y0, y1 + 1):
         for x in range(x0, x1 + 1):
-            g[y][x] = val
+            g[y][x] = v
 
-def outline(g, x0, y0, x1, y1, val):
+
+def outline(g, x0, y0, x1, y1, v):
     for x in range(x0, x1 + 1):
-        g[y0][x] = g[y1][x] = val
+        g[y0][x] = g[y1][x] = v
     for y in range(y0, y1 + 1):
-        g[y][x0] = g[y][x1] = val
+        g[y][x0] = g[y][x1] = v
 
-def make_grass(rng):
+
+def tuft(g, x, y, hi=3, lo=1):
+    put(g, [(x, y), (x + 2, y)], hi)
+    put(g, [(x + 1, y + 1)], lo)
+
+
+def stone(g, x0, y0, w, h, body, hi, lo):
+    """One bevelled cobble: highlight on the top and left rim, shadow on the bottom and right, corners rounded."""
+    for y in range(y0, y0 + h):
+        for x in range(x0, x0 + w):
+            g[y % S][x % S] = body
+    for x in range(x0, x0 + w - 1):
+        g[y0 % S][x % S] = hi
+    for y in range(y0, y0 + h - 1):
+        g[y % S][x0 % S] = hi
+    for x in range(x0, x0 + w):
+        g[(y0 + h - 1) % S][x % S] = lo
+    for y in range(y0, y0 + h):
+        g[y % S][(x0 + w - 1) % S] = lo
+    g[y0 % S][x0 % S] = lo
+    g[y0 % S][(x0 + w - 1) % S] = lo
+    g[(y0 + h - 1) % S][x0 % S] = lo
+
+
+COURSES = [  # (y, height, [(x, width) ...]): three staggered rows of cobbles that tile seamlessly
+    (0, 5, [(0, 6), (6, 5), (11, 5)]),
+    (5, 6, [(0, 3), (3, 6), (9, 7)]),
+    (11, 5, [(0, 5), (5, 6), (11, 5)]),
+]
+
+
+def cobbles(body, hi, lo, courses=COURSES):
+    g = grid(lo)
+    for y, h, stones in courses:
+        for x, w in stones:
+            stone(g, x, y, w, h, body, hi, lo)
+    return g
+
+
+def lump(g, x, y, w, h, body, hi, edge):
+    """An ore lump: outlined, body colour, a highlight on its upper left."""
+    for j in range(h):
+        for i in range(w):
+            if w > 2 and h > 2 and i in (0, w - 1) and j in (0, h - 1):
+                continue
+            g[(y + j) % S][(x + i) % S] = edge if (i in (0, w - 1) or j in (0, h - 1)) else body
+    g[(y + 1) % S][(x + 1) % S] = hi
+    if w > 3:
+        g[(y + 1) % S][(x + 2) % S] = hi
+
+
+def make_grass():
     g = grid(2)
-    speckle(g, rng, 9, 3)
-    speckle(g, rng, 7, 1)
+    for x, y in [(2, 2), (10, 1), (6, 8), (12, 10), (2, 12)]:
+        tuft(g, x, y)
     return g
 
-def make_tall_grass(rng):
-    g = make_grass(rng)
-    for x, y in [(2, 6), (6, 12), (10, 5), (13, 11), (4, 14), (9, 9)]:
-        for k in range(4):
-            if y - k >= 0:
-                g[y - k][x + (1 if k > 2 else 0)] = 3 if k else 1
-        g[y][x] = 1
+
+def make_tall_grass():
+    g = grid(2)
+    for cx, cy in [(3, 5), (11, 4), (7, 11), (14, 12), (1, 14)]:
+        put(g, [(cx - 2, cy - 3), (cx - 1, cy - 2), (cx + 1, cy - 2), (cx + 2, cy - 3), (cx, cy - 3), (cx, cy - 2)], 3)
+        put(g, [(cx - 1, cy - 1), (cx, cy - 1), (cx + 1, cy - 1)], 3)
+        put(g, [(cx - 1, cy), (cx, cy), (cx + 1, cy)], 1)
     return g
 
-def make_tree(rng):
-    g = make_grass(rng)
-    cx = cy = 7.5
+
+def make_tree():
+    g = grid(2)
+    for x, y in [(1, 1), (13, 2), (1, 13), (14, 14)]:
+        tuft(g, x, y)
+    clumps = [(5.0, 6.0, 4.6), (10.4, 5.4, 4.9), (8.0, 9.6, 5.2), (4.6, 10.2, 3.2), (11.6, 10.4, 3.4)]
+
+    def depth(x, y):
+        best, bi = -99, 0
+        for i, (cx, cy, r) in enumerate(clumps):
+            d = r - math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+            if d > best:
+                best, bi = d, i
+        return best, bi
+
+    inside = [[depth(x, y)[0] > 0 for x in range(S)] for y in range(S)]
+    for y in range(S):  # a cast shadow on the grass, down and to the right
+        for x in range(S):
+            if not inside[y][x] and ((x > 0 and y > 1 and inside[y - 2][x - 1]) or (x > 1 and y > 0 and inside[y - 1][x - 2])):
+                g[y][x] = 1
     for y in range(S):
         for x in range(S):
-            d = math.hypot(x - cx, y - cy)
-            if d <= 7.6:
-                g[y][x] = 1
-            if 6.3 < d <= 7.6:
+            d, i = depth(x, y)
+            if d <= 0:
+                continue
+            cx, cy, r = clumps[i]
+            lit = ((x + 0.5 - cx) + (y + 0.5 - cy)) / r
+            v = 3 if lit < -0.45 else 2 if lit < 0.25 else 1
+            if d < 1.2 and lit > -0.2:
+                v = 1                        # a dark crease where two clumps meet
+            g[y][x] = v
+    for y in range(S):                       # black outline round the silhouette
+        for x in range(S):
+            if inside[y][x] and any(not (0 <= x + dx < S and 0 <= y + dy < S) or not inside[y + dy][x + dx]
+                                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 g[y][x] = 0
-            elif d <= 6.3:
-                # lit from the upper left
-                lit = (x - cx) + (y - cy)
-                g[y][x] = 3 if lit < -4 else 2 if lit < 2 else 1
-    for x, y in [(6, 5), (9, 4), (5, 8), (10, 8), (8, 10), (7, 7)]:
-        g[y][x] = 3 if (x + y) % 2 else 1
+    put(g, [(5, 5), (6, 5), (9, 4), (10, 4), (7, 8), (4, 9)], 3)
     return g
 
-def make_water(rng):
+
+def make_water():
     g = grid(2)
-    for x, y in [(1, 2), (9, 1), (5, 6), (12, 7), (2, 11), (9, 13)]:
-        for k in range(4):
-            g[y][(x + k) % S] = 3
-        g[y + 1][(x + 1) % S] = 1
-        g[y + 1][(x + 2) % S] = 1
+    for x, y in [(1, 2), (9, 0), (5, 7), (12, 6), (0, 12), (8, 12)]:
+        put(g, [(x, y + 1), (x + 1, y), (x + 2, y), (x + 3, y + 1)], 3)
+        put(g, [(x + 1, y + 1), (x + 2, y + 1)], 1)
     return g
 
-def make_sand(rng):
+
+def make_sand():
     g = grid(3)
-    speckle(g, rng, 14, 2)
-    speckle(g, rng, 5, 1)
+    for x, y in [(1, 2), (9, 1), (4, 7), (11, 8), (2, 13), (9, 12)]:
+        put(g, [(x, y), (x + 1, y), (x + 2, y + 1), (x + 3, y + 1)], 2)
+    put(g, [(6, 4), (14, 4), (13, 14), (6, 10), (0, 9)], 1)
     return g
 
-def make_dirt(rng):
+
+def make_dirt():
     g = grid(2)
-    speckle(g, rng, 16, 1)
-    speckle(g, rng, 8, 3)
-    for x, y in [(3, 3), (11, 9)]:
-        blob(g, x, y, 3, 2, 3)
+    put(g, [(2, 1), (11, 2), (7, 5), (14, 7), (4, 9), (10, 11), (1, 14), (13, 14)], 1)
+    put(g, [(3, 2), (12, 3), (8, 6), (5, 10), (11, 12)], 1)
+    for x, y in [(3, 4), (11, 8), (6, 13)]:      # pebbles
+        put(g, [(x, y), (x + 1, y)], 3)
+        put(g, [(x + 1, y + 1), (x + 2, y), (x + 2, y + 1)], 1)
     return g
 
-def make_stone(rng):
-    return rock(rng, 2, 1, 3, 5)
 
-def make_coal(rng):
-    g = rock(rng, 2, 1, 3, 4)
-    for x, y in [(1, 2), (9, 1), (4, 9), (10, 10)]:
-        blob(g, x, y, 5, 4, 0)
-        g[y + 1][x + 1] = 1  # a sheen on each lump
-        g[y + 1][x + 2] = 1
+def make_stone():
+    g = cobbles(2, 3, 1)
+    put(g, [(2, 2), (12, 8), (8, 13), (3, 3)], 1)                               # pits
+    put(g, [(8, 2), (13, 12)], 3)                                              # chips
     return g
 
-def make_iron(rng):
-    g = rock(rng, 1, 0, 2, 5)
-    for x, y in [(2, 2), (9, 3), (3, 9), (10, 10)]:
-        blob(g, x, y, 4, 4, 3)
-        blob(g, x + 1, y + 1, 2, 2, 2)
+
+def make_coal():
+    g = cobbles(2, 3, 1)
+    for x, y in [(1, 1), (9, 2), (4, 6), (11, 9), (2, 12)]:
+        lump(g, x, y, 4, 3, 0, 3, 0)
     return g
 
-def make_crystal(rng):
-    g = rock(rng, 1, 0, 2, 5)
-    for x, y in [(3, 3), (10, 7), (4, 11)]:
-        # a small diamond
-        for dy in range(-2, 3):
-            for dx in range(-2, 3):
-                if abs(dx) + abs(dy) <= 2:
-                    g[y + dy][x + dx] = 0 if abs(dx) + abs(dy) == 2 else 3
-        g[y][x] = 2
+
+def make_iron():
+    g = cobbles(1, 2, 0)
+    for x, y in [(1, 1), (9, 1), (4, 6), (11, 7), (1, 11), (9, 11)]:
+        lump(g, x, y, 3, 3, 2, 3, 3)
+        put(g, [(x + 1, y + 1)], 3)
+        put(g, [(x + 2, y + 2)], 2)
     return g
 
-def make_cave_floor(rng):
-    g = grid(1)
-    speckle(g, rng, 14, 2)
-    speckle(g, rng, 4, 0)
+
+GEM = ["..00..",
+       ".0330.",
+       "033320",
+       "033220",
+       ".0220.",
+       "..00.."]
+
+
+def make_crystal():
+    g = cobbles(1, 2, 0)
+    for gx, gy in [(1, 0), (9, 2), (3, 8), (10, 10)]:
+        for j, row in enumerate(GEM):
+            for i, c in enumerate(row):
+                if c != '.':
+                    g[(gy + j) % S][(gx + i) % S] = int(c)
     return g
 
-def make_cave_wall(rng):
-    return rock(rng, 1, 0, 1, 3)
 
-def make_planks(rng):
+def make_cave_floor():
+    g = grid(2)
+    for x, y in [(2, 1), (10, 3), (5, 8), (13, 10), (1, 13), (8, 14)]:
+        put(g, [(x, y), (x + 1, y)], 1)
+    put(g, [(6, 2), (12, 6), (3, 5), (9, 11), (15, 14), (4, 11)], 3)
+    return g
+
+
+def make_cave_wall():
+    return cobbles(1, 2, 0)
+
+
+def make_planks():
     g = grid(2)
     for row in range(4):
         y = row * 4
-        for x in range(S):
-            g[y][x] = 3          # top highlight of each board
-            g[y + 3][x] = 1      # shadow line between boards
-        off = 5 if row % 2 else 11
-        for k in range(1, 3):
-            g[y + k][off] = 1    # board end
-        g[y + 1][(off + 4) % S] = 1
-        g[y + 2][(off + 7) % S] = 1
+        box(g, 0, y, 15, y, 3)                   # lit top edge of the board
+        box(g, 0, y + 3, 15, y + 3, 0)           # seam
+        off = 3 if row % 2 else 10
+        put(g, [(off, y + 1), (off, y + 2)], 1)  # where the boards butt
+        put(g, [((off + 5) % S, y + 1), ((off + 8) % S, y + 2)], 1)   # grain
+        put(g, [((off + 2) % S, y + 1), ((off + 12) % S, y + 1)], 3)   # nails
     return g
 
-def make_bench(rng):
-    g = make_dirt_floor()
-    outline(g, 1, 3, 14, 13, 0)
-    box(g, 2, 4, 13, 8, 3)                      # table top
-    for x in range(2, 14, 3):
-        g[6][x] = 2
-    box(g, 2, 9, 13, 12, 1)                     # front panel
-    for x in range(2, 14):
-        g[9][x] = 2
-    box(g, 3, 5, 5, 5, 0)                       # saw handle
-    box(g, 6, 5, 9, 5, 1)                       # saw blade
-    box(g, 10, 4, 12, 5, 0)                     # hammer head
-    g[6][11] = 0
-    return g
 
-def make_dirt_floor():
+def make_bench():
     g = grid(2)
+    put(g, [(1, 14), (2, 14), (13, 14), (14, 14)], 1)
+    outline(g, 1, 3, 14, 13, 0)
+    box(g, 2, 4, 13, 8, 3)                       # the top, lit
+    box(g, 2, 9, 13, 12, 1)                      # the apron, shaded
+    box(g, 2, 9, 13, 9, 2)
+    put(g, [(4, 11), (4, 12), (11, 11), (11, 12)], 0)   # legs showing through
+    put(g, [(x, 7) for x in range(2, 14)], 2)    # board lines
+    box(g, 3, 5, 6, 5, 0)                        # a saw lying on it
+    box(g, 3, 6, 6, 6, 1)
+    put(g, [(7, 5), (7, 6)], 0)
+    box(g, 9, 4, 11, 5, 0)                       # a hammer
+    put(g, [(10, 6), (10, 7)], 0)
     return g
 
-def make_furnace(rng):
+
+def make_furnace():
     g = grid(1)
-    outline(g, 0, 1, 15, 15, 0)
-    for y in range(2, 15):
+    outline(g, 0, 0, 15, 15, 0)
+    for y in range(1, 15):
         for x in range(1, 15):
-            g[y][x] = 2 if (y + (x // 4)) % 4 else 1
-    for x in range(1, 15):
-        g[2][x] = 3
-    box(g, 4, 6, 11, 13, 0)                     # fire opening
-    box(g, 5, 9, 10, 12, 1)
-    for x, y in [(6, 11), (8, 10), (9, 12), (7, 12)]:
-        g[y][x] = 3
-    box(g, 6, 3, 9, 4, 0)                       # chimney slot
+            g[y][x] = 2 if (y + (x // 4)) % 4 else 1   # stone courses
+    box(g, 1, 1, 14, 1, 3)
+    box(g, 4, 5, 11, 13, 0)                      # the mouth
+    box(g, 5, 8, 10, 12, 1)
+    box(g, 6, 9, 9, 12, 2)
+    put(g, [(7, 10), (8, 10), (7, 11), (8, 11), (8, 9), (7, 12)], 3)   # fire
+    box(g, 6, 2, 9, 3, 0)                        # the flue
     return g
 
-def make_torch(rng):
-    g = make_dirt(rng)
-    box(g, 7, 7, 8, 14, 0)
-    box(g, 7, 8, 7, 14, 2)                      # stick
-    g[14][8] = 0
-    box(g, 6, 3, 9, 6, 0)                       # flame outline
+
+def make_torch():
+    g = grid(1)
+    put(g, [(2, 2), (13, 3), (3, 13), (12, 12)], 2)
+    box(g, 7, 7, 8, 14, 0)                       # stick
+    box(g, 7, 8, 7, 14, 2)
+    box(g, 6, 2, 9, 6, 0)                        # flame outline
     box(g, 7, 3, 8, 6, 3)
-    g[2][7] = g[2][8] = 0
-    g[3][6] = g[3][9] = 0
-    g[5][7] = 2
+    put(g, [(7, 2), (8, 2), (6, 3), (9, 3)], 0)
+    put(g, [(7, 5), (8, 5), (7, 6), (8, 6)], 2)
+    put(g, [(7, 3), (8, 4)], 3)
     return g
 
-def make_stairs(rng):
-    g = rock(rng, 2, 1, 3, 4)
+
+def make_stairs():
+    g = cobbles(2, 3, 1)
     outline(g, 1, 1, 14, 14, 0)
     box(g, 2, 2, 13, 13, 1)
-    for i in range(4):                          # steps going down into the dark
+    for i in range(4):                           # steps going down into the dark
         y = 3 + i * 3
         box(g, 3, y, 12, y, 3)
         box(g, 3, y + 1, 12, y + 1, 2)
         box(g, 3, y + 2, 12, y + 2, 0)
     return g
 
-def make_gate(rng):
-    g = rock(rng, 1, 0, 2, 4)
+
+def make_gate():
+    g = cobbles(1, 2, 0)
     outline(g, 0, 0, 15, 15, 0)
     outline(g, 2, 2, 13, 13, 3)
     box(g, 3, 3, 12, 12, 0)
-    # a glowing rune
     for x, y in [(7, 4), (8, 4), (6, 5), (9, 5), (5, 6), (10, 6), (5, 7), (10, 7), (6, 8), (9, 8), (7, 9), (8, 9),
                  (7, 10), (8, 10), (7, 11), (8, 11)]:
-        g[y][x] = 3
-    g[7][7] = g[7][8] = g[6][7] = g[6][8] = 2
+        g[y][x] = 3                              # a glowing rune
+    put(g, [(7, 7), (8, 7), (7, 6), (8, 6)], 2)
     return g
 
-def make_brick(rng):
-    g = grid(2)
+
+def make_brick():
+    g = grid(0)
     for row in range(4):
         y = row * 4
-        for x in range(S):
-            g[y][x] = 3 if row % 2 == 0 else 3
-            g[y + 3][x] = 0
         off = 0 if row % 2 else 4
-        for k in range(0, S, 8):
-            for yy in range(y, y + 3):
-                g[yy][(off + k) % S] = 0
-        for k in range(0, S, 8):
-            g[y + 1][(off + k + 2) % S] = 1
+        for k in (0, 8):
+            x0 = (off + k) % S
+            for j in range(3):
+                for i in range(7):
+                    g[y + j][(x0 + 1 + i) % S] = 2
+            for i in range(7):
+                g[y][(x0 + 1 + i) % S] = 3
+                g[y + 2][(x0 + 1 + i) % S] = 1
     return g
+
 
 BLOCKS = [
     ('grass', make_grass), ('tall grass', make_tall_grass), ('tree', make_tree), ('water', make_water),
@@ -275,26 +333,24 @@ BLOCKS = [
 LOGO = 'HOLWDEP'
 LOGO_BASE = BASE + 4 * len(BLOCKS)
 
+
 def logo_letter(ch):
-    # the 5x7 font at double size with a drop shadow: letter in colour 3, shadow in colour 1
+    """The font's letter at double size: colour 3 on top, colour 2 lower down, a colour 1 drop shadow."""
     g = grid(0)
-    for y, hexv in enumerate(FONT[ch].split()):
-        bits = int(hexv, 16)
-        for x in range(5):
-            if bits >> (4 - x) & 1:
+    on = set()
+    for y, row in enumerate(font.GLYPHS[ch]):
+        for x, c in enumerate(row):
+            if c == '#':
                 for dy in range(2):
                     for dx in range(2):
-                        yy, xx = 1 + y * 2 + dy, 2 + x * 2 + dx
-                        if g[yy + 1][xx + 1] == 0:
-                            g[yy + 1][xx + 1] = 1
-    for y, hexv in enumerate(FONT[ch].split()):
-        bits = int(hexv, 16)
-        for x in range(5):
-            if bits >> (4 - x) & 1:
-                for dy in range(2):
-                    for dx in range(2):
-                        g[1 + y * 2 + dy][2 + x * 2 + dx] = 3
+                        on.add((2 + x * 2 + dx, 1 + y * 2 + dy))
+    for x, y in on:
+        if (x + 1, y + 1) not in on and x + 1 < S and y + 1 < S:
+            g[y + 1][x + 1] = 1
+    for x, y in on:
+        g[y][x] = 3 if y < 9 else 2
     return g
+
 
 def crack(stage):
     # cracks spreading from the middle of the block, in colour 3, for the sprite tiles
@@ -312,10 +368,11 @@ def crack(stage):
                 dx, dy = rng.choice([(1, 0), (-1, 0), (0, 1), (0, -1)])
     return g
 
+
 def main(dst):
     out = ["# generated by tools/blocks.py, do not edit"]
     for n, (name, fn) in enumerate(BLOCKS):
-        g = fn(random.Random(1000 + n))
+        g = fn()
         out.append(f"@{BASE + 4 * n} 16x16   # {n}: {name}")
         out += ["".join(map(str, row)) for row in g]
         out.append("")
@@ -328,6 +385,7 @@ def main(dst):
         out += ["".join(map(str, row)) for row in crack(n + 1)]
         out.append("")
     open(dst, "w").write("\n".join(out))
+
 
 if __name__ == '__main__':
     main(sys.argv[1])

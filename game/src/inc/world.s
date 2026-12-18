@@ -1,4 +1,4 @@
-; The world: one array in PRG-RAM (surface 96x56 blocks, then caves 64x42). A screen is a 16x14 window of it; room_buf
+; The world: one array in PRG-RAM (surface 96x52 blocks, then caves 64x39). A screen is a 16x13 window of it; room_buf
 ; holds a copy of the screen on view, and every edit goes to both.
 
 ; scr = address of the top-left block of screen (gx,gy)
@@ -24,10 +24,10 @@
 .endproc
 
 scr_rows:
-	.word WORLD, WORLD + 14 * SURF_W, WORLD + 28 * SURF_W, WORLD + 42 * SURF_W, 0
-	.word WORLD_C, WORLD_C + 14 * CAVE_W, WORLD_C + 28 * CAVE_W
+	.word WORLD, WORLD + 13 * SURF_W, WORLD + 26 * SURF_W, WORLD + 39 * SURF_W, 0
+	.word WORLD_C, WORLD_C + 13 * CAVE_W, WORLD_C + 26 * CAVE_W
 
-; Copies the 14 block rows of screen (gx,gy) into room_buf.
+; Copies the 13 block rows of screen (gx,gy) into room_buf.
 .proc load_room
 	jsr set_scr
 	lda scr
@@ -35,7 +35,7 @@ scr_rows:
 	lda scr+1
 	sta ptr+1
 	ldx #0
-	lda #14
+	lda #13
 	sta tmp
 row:
 	ldy #0
@@ -95,10 +95,10 @@ next:
 :	dex
 	bne :--
 	lda ptr2+1
-	cmp #>(WORLD_C + CAVE_W * 42)
+	cmp #>(WORLD_C + CAVE_W * 39)
 	bcc next
 	lda ptr2
-	cmp #<(WORLD_C + CAVE_W * 42)
+	cmp #<(WORLD_C + CAVE_W * 39)
 	bcc next
 	rts
 .endproc
@@ -476,20 +476,14 @@ cols:
 	sta nt_hi
 	lda #0
 	sta row0
-	lda #14
+	lda #13
 	sta rows
 	jsr draw_blocks
-	bit PPUSTATUS
+	jsr draw_hud_static
 	lda #$23
-	sta PPUADDR
-	lda #$F8
-	sta PPUADDR
-	ldx #0
-:	lda hud_attr,x
-	sta PPUDATA
-	inx
-	cpx #8
-	bne :-
+	sta hud_hi
+	lda #$60
+	sta hud_lo
 	jsr palette_for_view
 	jsr spawn_room
 	lda #0
@@ -503,9 +497,6 @@ cols:
 	sta hud_redo
 	jmp save_game
 .endproc
-
-; palettes for the HUD rows: hearts and the clock in palette 2, the rest palette 3
-hud_attr: .byte $FA, $FA, $FE, $FF, $FF, $FF, $FF, $FF
 
 ; Walks off the edge of the screen in direction A (0 up, 1 down, 2 left, 3 right). Nothing happens at the edge of the world.
 .proc do_transition
@@ -561,7 +552,7 @@ up:
 	cmp tmp2
 	beq none
 	dec gy
-	lda #208
+	lda #192
 	sta hero_y
 	jmp enter
 down:

@@ -21,8 +21,8 @@ R_PLANK, R_BENCH, R_WOODPICK, R_WOODSWORD, R_STONEPICK, R_STONESWORD, R_FURNACE,
     R_IRONSWORD, R_GEMPICK = 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
 NREC = 13
 WORLD = 0x6000
-SURF = (96, 56, 0)
-CAVE = (64, 42, 96 * 56)
+SURF = (96, 52, 0)
+CAVE = (64, 39, 96 * 52)
 MAX_FRAMES = 400000
 
 
@@ -104,7 +104,7 @@ class Game:
 
     def load_world(self):
         if self.world is None:
-            self.world = self.peek(WORLD, 96 * 56 + 64 * 42)
+            self.world = self.peek(WORLD, 96 * 52 + 64 * 39)
         return self.world
 
     def block(self, x, y):
@@ -113,7 +113,7 @@ class Game:
 
     def cellpos(self):
         gy = self.gy - (5 if self.cave() else 0)
-        return self.gx * 16 + ((self.hero_x + 8) >> 4), gy * 14 + ((self.hero_y + 12) >> 4)
+        return self.gx * 16 + ((self.hero_x + 8) >> 4), gy * 13 + ((self.hero_y + 12) >> 4)
 
     def walkable(self, x, y, allow=()):
         w, h, base = self.dims()
@@ -163,7 +163,7 @@ class Game:
                 cx, cy = cur  # knocked about: carry on from wherever this is
                 want = (cx + dx, cy + dy)
             # line up on the other axis first
-            lx, ly = (cx % 16) * 16, (cy % 14) * 16
+            lx, ly = (cx % 16) * 16, (cy % 13) * 16
             if dx and self.hero_y != ly:
                 self.run(1, UP if self.hero_y > ly else DOWN)
             elif dy and self.hero_x != lx:
@@ -257,11 +257,13 @@ class Game:
         w, h, base = self.dims()
         before = self.block(x, y)
         goals = [(x + dx, y + dy) for dx, dy in DIRS.values()
-                 if self.walkable(x + dx, y + dy) and (x + dx) // 16 == x // 16 and (y + dy) // 14 == y // 14]
+                 if self.walkable(x + dx, y + dy) and (x + dx) // 16 == x // 16 and (y + dy) // 13 == y // 13]
         if not goals or not self.goto(goals):
             return False
         cx, cy = self.cellpos()
-        d = {v: k for k, v in DIRS.items()}[(x - cx, y - cy)]
+        d = {v: k for k, v in DIRS.items()}.get((x - cx, y - cy))
+        if d is None:                   # pushed off the spot on the way (a hit): try again
+            return False
         addr = WORLD + base + y * w + x
         for i in range(400):
             self.run(1, B | d)
@@ -292,7 +294,7 @@ class Game:
         best, where = None, None
         for x, y in cells:
             for dx, dy in DIRS.values():
-                if (x + dx) // 16 != x // 16 or (y + dy) // 14 != y // 14:
+                if (x + dx) // 16 != x // 16 or (y + dy) // 13 != y // 13:
                     continue  # the game can only reach a block on the screen the hero stands on
                 d = dist.get((x + dx, y + dy))
                 if d is not None and (best is None or d < best):
@@ -317,7 +319,7 @@ class Game:
         cx, cy = self.cellpos()
         for y in range(cy - 2, cy + 3):
             for x in range(cx - 2, cx + 3):
-                if (x // 16, y // 14) == (cx // 16, cy // 14) and self.walkable(x, y, ()) is not None:
+                if (x // 16, y // 13) == (cx // 16, cy // 13) and self.walkable(x, y, ()) is not None:
                     w, h, base = self.dims()
                     if 0 <= x < w and 0 <= y < h and self.block(x, y) == block:
                         return True
@@ -346,7 +348,7 @@ class Game:
         cx, cy = self.cellpos()
         for d, (dx, dy) in DIRS.items():
             x, y = cx + dx, cy + dy
-            if self.walkable(x, y) and (x // 16, y // 14) == (cx // 16, cy // 14) and self.block(x, y) not in (STAIRS,):
+            if self.walkable(x, y) and (x // 16, y // 13) == (cx // 16, cy // 13) and self.block(x, y) not in (STAIRS,):
                 yield d, (x, y)
 
     def place(self, item, block):
@@ -363,7 +365,7 @@ class Game:
 
     def align(self):
         cx, cy = self.cellpos()
-        lx, ly = (cx % 16) * 16, (cy % 14) * 16
+        lx, ly = (cx % 16) * 16, (cy % 13) * 16
         for _ in range(12):
             self.refresh_light()
             if self.hero_x == lx and self.hero_y == ly:
@@ -412,7 +414,7 @@ class Game:
             return True
         c = self.c
         stairs = (c['CAVE_ST_TX'], c['CAVE_ST_TY']) if self.cave() else (
-            c['SURF_ST_GX'] * 16 + c['SURF_ST_TX'], c['SURF_ST_GY'] * 14 + c['SURF_ST_TY'])
+            c['SURF_ST_GX'] * 16 + c['SURF_ST_TX'], c['SURF_ST_GY'] * 13 + c['SURF_ST_TY'])
         self.world = None
         ok = self.goto([stairs], allow=[stairs])
         self.run(30, 0)
@@ -471,7 +473,7 @@ class Game:
             self.boss()
 
     def boss(self):
-        gate = (3 * 16 + 1, 2 * 14 + 7)
+        gate = (3 * 16 + 1, 2 * 13 + 7)
         self.world = None
         if self.block(*gate) == GATE:
             if not self.mine_at(*gate):

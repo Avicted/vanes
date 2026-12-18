@@ -1,31 +1,22 @@
-; The status bar, and the full-screen pages on nametable 1: title, status, game over, victory.
+; The status bar, and the full-screen pages on nametable 1: title, game over, victory.
 
-; Tiles of the HUD icons: items use item + 2
-T_HEART  = 1
-T_HEART0 = 2
-T_PICK   = 17
-T_SWORDI = 18
-T_SUN    = 19
-T_MOON   = 20
-
-; Two tile rows under the playfield: hearts, the selected item, tools and the clock, then the stock of resources.
+; Four tile rows under the playfield (26-29), all in palette 2, inside a frame. Row 27 holds the hearts, the selected
+; item, the tool tiers and the day; row 28 the stock of resources, or a message for a moment. Row 29 is the bottom
+; edge of the frame and is hidden by the default overscan crop.
 .proc build_hud
 	jsr clear_tbuf
-	ldx #0
-:	lda #T_HEART0
-	cpx hp
-	bcs :+
-	lda #T_HEART
-:	sta tbuf,x
-	inx
-	cpx #10
-	bne :--
+	lda #T_FL
+	sta tbuf
+	sta tbuf+32
+	lda #T_FR
+	sta tbuf+31
+	sta tbuf+63
 	lda sel
 	beq nosel
 	clc
 	adc #2
 	sta tbuf+11
-	lda #'X'
+	lda #'x'
 	sta tbuf+12
 	ldx sel
 	lda inv,x
@@ -33,37 +24,37 @@ T_MOON   = 20
 	jsr put_num2
 nosel:
 	lda #T_PICK
-	sta tbuf+17
+	sta tbuf+16
 	lda pick
-	ldx #18
+	ldx #17
 	jsr put_num1
 	lda #T_SWORDI
-	sta tbuf+20
+	sta tbuf+19
 	lda sword
-	ldx #21
+	ldx #20
 	jsr put_num1
 	lda #T_SUN
 	ldx phase
 	cpx #2
 	bne :+
 	lda #T_MOON
-:	sta tbuf+24
-	; second row: a message, or the day count
+:	sta tbuf+23
+	PUTS 25, "Day"
+	lda days
+	clc
+	adc #1
+	ldx #29
+	jsr put_num2
+	; second row: a message, or the stock
 	lda msg_t
-	beq day
+	beq stock
 	lda msg_id
 	asl a
 	tax
 	lda msg_text,x
 	ldy msg_text+1,x
-	ldx #32
-	jsr put_str
-	jmp stock
-day:
-	PUTS 32, "DAY"
-	lda days
-	ldx #36
-	jsr put_num2
+	ldx #34
+	jmp put_str
 stock:
 	ldy #1
 :	sty tmp
@@ -74,12 +65,10 @@ stock:
 	tya
 	sec
 	sbc #1
-	sta tmp2
+	asl a
 	asl a
 	clc
-	adc tmp2                ; (item - 1) * 3
-	clc
-	adc #32 + 10
+	adc #34                 ; four columns per resource
 	tax
 	lda tmp3
 	sta tbuf,x
@@ -96,8 +85,67 @@ stock:
 MSG_WEAK    = 1
 MSG_BLOCKED = 2
 msg_text: .word 0, m_weak, m_blocked
-m_weak:    .asciiz "WEAK PICK"
-m_blocked: .asciiz "NO ROOM"
+m_weak:    .asciiz "Your pick is too weak!"
+m_blocked: .asciiz "No room to place that!"
+
+; Draws rows 26-29 of nametable 0, frame and status together. Rendering must be off.
+.proc draw_hud_static
+	bit PPUSTATUS
+	lda #$23
+	sta PPUADDR
+	lda #$40
+	sta PPUADDR
+	lda #T_FTL
+	sta PPUDATA
+	ldx #30
+	lda #T_FT
+:	sta PPUDATA
+	dex
+	bne :-
+	lda #T_FTR
+	sta PPUDATA
+	jsr build_hud
+	ldx #0
+:	lda tbuf,x
+	sta PPUDATA
+	inx
+	cpx #64
+	bne :-
+	lda #T_FBL
+	sta PPUDATA
+	ldx #30
+	lda #T_FB
+:	sta PPUDATA
+	dex
+	bne :-
+	lda #T_FBR
+	sta PPUDATA
+	; attributes of the last two attribute rows: the playfield keeps the top quadrants of the row it shares
+	; with the bar, the bar is all palette 2
+	ldx #0
+:	lda attrbuf+48,x
+	ora #$A0
+	sta attrbuf+48,x
+	inx
+	cpx #8
+	bne :-
+	lda #$AA
+:	sta attrbuf+48,x
+	inx
+	cpx #16
+	bne :-
+	lda #$23
+	sta PPUADDR
+	lda #$F0
+	sta PPUADDR
+	ldx #0
+:	lda attrbuf+48,x
+	sta PPUDATA
+	inx
+	cpx #16
+	bne :-
+	rts
+.endproc
 
 ; --- full pages on nametable 1 ---
 
@@ -105,6 +153,7 @@ m_blocked: .asciiz "NO ROOM"
 	lda #0
 	sta PPUMASK
 	sta PPUCTRL
+	jsr set_palette         ; pages always use the day colours
 	lda #$FF
 	ldx #0
 :	sta oam,x
@@ -182,9 +231,10 @@ m_blocked: .asciiz "NO ROOM"
 	inx
 	cpx #10
 	bne :-
-	PRINT $2400 + 8 * 32 + 6, "MINE  CRAFT  SURVIVE"
-	PRINT $2400 + 11 * 32 + 9, "START: NEW WORLD"
-	PRINT $2400 + 13 * 32 + 9, "SELECT: CONTINUE"
+	PRINT $2400 + 8 * 32 + 6, "Mine, Craft, Survive"
+	BOX 6, 10, 20, 5
+	PRINT $2400 + 11 * 32 + 8, "Start: New World"
+	PRINT $2400 + 13 * 32 + 8, "Select: Continue"
 	lda #<title_scene
 	sta ptr
 	lda #>title_scene
@@ -196,6 +246,7 @@ m_blocked: .asciiz "NO ROOM"
 	lda #6
 	sta rows
 	jsr draw_blocks
+	; the first attribute rows are white again, except for the logo, which gets the warm palette
 	bit PPUSTATUS
 	lda #$27
 	sta PPUADDR
@@ -206,13 +257,23 @@ m_blocked: .asciiz "NO ROOM"
 :	sta PPUDATA
 	dex
 	bne :-
+	lda #$27
+	sta PPUADDR
+	lda #$C9
+	sta PPUADDR
+	lda #$FA
+	ldx #6
+:	sta PPUDATA
+	dex
+	bne :-
 	jsr page_end
 	jsr music_title
 	rts
 .endproc
 
 ; first tile of each big letter: H O L L O W D E E P
-logo_word: .byte 167, 171, 175, 175, 171, 179, 183, 187, 187, 191
+LOGO = 204
+logo_word: .byte LOGO, LOGO + 4, LOGO + 8, LOGO + 8, LOGO + 4, LOGO + 12, LOGO + 16, LOGO + 20, LOGO + 20, LOGO + 24
 
 ; six rows of blocks: the surface, the ground, and a cave with a torch and a gem
 title_scene:
@@ -227,9 +288,10 @@ title_scene:
 	lda #ST_OVER
 	sta state
 	jsr page_begin
-	PRINT $2400 + 11 * 32 + 12, "YOU FELL."
-	PRINT $2400 + 13 * 32 + 7, "THE DARK TAKES ITS TOLL."
-	PRINT $2400 + 17 * 32 + 9, "PRESS START TO RETURN"
+	BOX 3, 6, 26, 14
+	WRAP 5, 8, 22, 1, 1, "You fell."
+	WRAP 5, 10, 22, 5, 1, "The dark takes its toll, but the deep is patient. Rise again and take back what you lost."
+	WRAP 5, 17, 22, 1, 1, "Press Start to return"
 	jsr page_end
 	jsr music_stop
 	lda #SFX_DEATH
@@ -240,20 +302,19 @@ title_scene:
 	lda #ST_WIN
 	sta state
 	jsr page_begin
-	PRINT $2400 + 9 * 32 + 6, "THE CORE GUARDIAN FALLS"
-	PRINT $2400 + 12 * 32 + 5, "YOU BROKE THE SEAL AND REACHED"
-	PRINT $2400 + 13 * 32 + 5, "THE HEART OF HOLLOWDEEP."
-	PRINT $2400 + 17 * 32 + 6, "THANKS FOR PLAYING"
-	PRINT $2400 + 20 * 32 + 5, "PRESS START TO KEEP EXPLORING"
+	BOX 2, 5, 28, 17
+	WRAP 4, 7, 24, 2, 1, "The Core Guardian falls!"
+	WRAP 5, 10, 22, 6, 1, "You broke the seal and reached the heart of Hollowdeep. The deep is quiet again, and the dark lies still."
+	WRAP 4, 16, 24, 1, 1, "Thanks for playing!"
+	WRAP 5, 18, 22, 2, 1, "Press Start to keep exploring"
 	jsr page_end
 	jmp music_title
 .endproc
 
-; Text line helper for the pages: prints tbuf[0..31] at PPU address A (high) / X (low)
-.proc flush_line
-	bit PPUSTATUS
-	sta PPUADDR
-	stx PPUADDR
+; Text line helper for the pages: prints tbuf[0..31] at the start of row X of nametable 1
+.proc flush_row
+	lda #0
+	jsr ppu_nt1
 	ldx #0
 :	lda tbuf,x
 	sta PPUDATA

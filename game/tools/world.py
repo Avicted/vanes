@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """World generator -> ca65 include: run-length screens, spawn lists, warps and the screen grid.
 
-Surface: 6x4 screens (grid gx 0-5, gy 0-3). Caves: 4x3 screens (grid gx 0-3, gy 5-7). A screen is 16x14 blocks.
+Surface: 6x4 screens (grid gx 0-5, gy 0-3). Caves: 4x3 screens (grid gx 0-3, gy 5-7). A screen is 16x13 blocks.
 Everything comes from a seed; the seed is retried until the world passes its sanity checks (reachable stairs, trees,
 stone and ores near the start). Usage: world.py OUT.inc [PREVIEW.png]
 """
 import random
 import sys
 
-W, H = 16, 14
+W, H = 16, 13
 SW, SH = 6, 4          # surface screens
 CW, CH = 4, 3          # cave screens
 # block ids, see tools/blocks.py
@@ -45,6 +45,16 @@ def reachable(g, sx, sy):
                 seen.add((nx, ny))
                 todo.append((nx, ny))
     return seen
+
+def reach_count(g, seen, kind):
+    """Blocks of `kind` the hero can mine from where he can walk, standing on the same screen as the block."""
+    n = 0
+    for y in range(len(g)):
+        for x in range(len(g[0])):
+            if g[y][x] == kind and any((x + dx, y + dy) in seen and (x + dx) // W == x // W and (y + dy) // H == y // H
+                                       for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                n += 1
+    return n
 
 def carve_gaps(g, sw, sh, open_id):
     """Clear a 4-cell gap where two screens meet so the hero can always cross."""
@@ -172,7 +182,7 @@ def build(seed):
         for x in range(hx - 4, hx + 5):
             if 0 <= y < len(s) and s[y][x] != GRASS:
                 s[y][x] = GRASS
-    for x, y in [(hx - 5, hy - 3), (hx + 5, hy - 2), (hx - 4, hy - 5), (hx + 4, hy - 6), (hx + 6, hy + 1)]:
+    for x, y in [(hx, hy - 4), (hx - 5, hy - 3), (hx + 5, hy - 2), (hx - 4, hy - 5), (hx + 4, hy - 6), (hx + 6, hy + 1)]:
         s[y][x] = TREE
     carve_gaps(s, SW, SH, GRASS)
     c, links = caves(rng)
@@ -180,7 +190,8 @@ def build(seed):
     ore(c, rng, 0, 0, CW, CH)
     # stairs: down in a stone outcrop on a surface screen, up in the first cave screen
     spots = [(x, y) for y in range(2, len(s) - 2) for x in range(2, len(s[0]) - 2)
-             if s[y][x] == STONE and s[y + 1][x] not in SOLID and (x // W, y // H) != start]
+             if s[y][x] == STONE and s[y + 1][x] not in SOLID and (x // W, y // H) != start
+             and 1 <= x % W < W - 1 and 1 <= y % H < H - 2]   # not on a screen edge: seal_edges would turn it to stone
     if not spots:
         return None
     sx, sy = rng.choice(spots)
@@ -212,11 +223,11 @@ def build(seed):
     flat = [v for row in s for v in row]
     if flat.count(TREE) < 60 or flat.count(COAL) < 8 or flat.count(IRON) < 3 or flat.count(WATER) < 100:
         return None
+    if reach_count(s, seen, IRON) < 4 or reach_count(s, seen, COAL) < 8 or reach_count(s, seen, STONE) < 20:
+        return None  # the first tools must be makeable from what can be walked to
     seen_c = reachable(c, cx, cy + 1)
-    if (bx0 + 5, by0 + 7) not in seen_c and (bx0 + 1, by0 + 7) not in seen_c:
-        pass
-    if not any(c[y][x] == CRYSTAL for y in range(len(c)) for x in range(len(c[0]))):
-        return None
+    if reach_count(c, seen_c, CRYSTAL) < 4 or reach_count(c, seen_c, IRON) < 4 or reach_count(c, seen_c, COAL) < 4:
+        return None  # the crystal pickaxe must be makeable from what can be walked to
     return s, c, (sx, sy), (cx, cy), start, (hx, hy), gate
 
 def pack(cells):

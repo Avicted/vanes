@@ -30,7 +30,7 @@ GX=$(addr gx) GY=$(addr gy) HX=$(addr hero_x) HY=$(addr hero_y) STATE=$(addr sta
 SEL=$(addr sel) PICK=$(addr pick) SWORD=$(addr sword) PHASE=$(addr phase) PSHOWN=$(addr pal_shown) FLAGS=$(addr flags)
 RB=$(addr room_buf)
 # the start screen is (1,2): world address of the block below the hero (7,12) and of the tree above (7,7)
-BELOW=6F17 TREE=6D37
+BELOW=6E57 TREE=6C77
 WOOD=1 STONE=2 PLANK=6 BENCH=13 COOKED=10
 
 # 1. the d-pad moves the picture
@@ -104,7 +104,7 @@ check "stairs lead to the caves" "$(val "$out" "$GY")" "05"
 "$RUN" "$ROM" --frames 60 --press "$START" --poke "25:$(hex $((0x$RB + 183)))=10" --ppm "$OUT/cave.ppm" >/dev/null
 
 # 11. the core gate yields to a crystal pickaxe
-GATE=7DF1
+GATE=7BF1
 pokes="25:$GX=2,25:$GY=7,25:$HX=F0,25:$HY=6C,25:$PICK=4,25:$SWORD=3,25:$HP=0A"
 out=$(run 300 "$START,30:R,32:,50:,60:B" "$pokes" "$GX,$GATE")
 check "the boss screen is entered" "$(val "$out" "$GX")" "03"

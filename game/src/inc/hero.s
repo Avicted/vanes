@@ -27,7 +27,7 @@ up:	lda hero_y
 	dec py
 	jmp try
 down:	lda hero_y
-	cmp #208
+	cmp #192
 	bcs edge
 	inc py
 try:
@@ -155,7 +155,7 @@ down:
 	sta cy
 got:
 	lda cy
-	cmp #224
+	cmp #208
 	bcs bad
 	jsr get_cell
 	sta blk_id

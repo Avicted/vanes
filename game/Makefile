@@ -8,11 +8,11 @@ OBJS := $(SRCS:src/%.s=$(OUT)/%.o)
 
 all: $(OUT)/hollowdeep.nes
 
-$(OUT)/blocks.txt: tools/blocks.py
+$(OUT)/blocks.txt: tools/blocks.py tools/font.py
 	@mkdir -p $(OUT)
 	python3 tools/blocks.py $@
 
-$(OUT)/tiles.chr: assets/chr/tiles.txt $(OUT)/blocks.txt tools/chr.py
+$(OUT)/tiles.chr: assets/chr/tiles.txt $(OUT)/blocks.txt tools/chr.py tools/font.py
 	python3 tools/chr.py $@ assets/chr/tiles.txt $(OUT)/blocks.txt
 
 $(OUT)/world.inc: tools/world.py

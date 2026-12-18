@@ -165,3 +165,179 @@ far:	clc
 	sta hud_dirty
 	rts
 .endproc
+
+; --- wrapped text ---
+
+; Breaks the text at ptr into a line of at most A characters at tbuf+X: whole words only, a '|' ends the line
+; early, a word longer than the line is cut. ptr moves past the line and its separator. C set when more text follows.
+; With wrapc non-zero the line is centred in its width.
+.proc wrap_line
+	sta wrapw
+	stx wrapx
+	lda #$FF
+	sta wrapb
+	ldy #0
+scan:	lda (ptr),y
+	beq stop
+	cmp #'|'
+	beq stop
+	cmp #' '
+	bne :+
+	sty wrapb
+:	cpy wrapw
+	beq full
+	iny
+	bne scan
+full:	lda wrapb
+	cmp #$FF
+	beq hard
+	tay                     ; break at the last space
+	lda #1
+	bne emit
+hard:	ldy wrapw               ; no space: cut the word
+	lda #0
+	beq emit
+stop:	lda (ptr),y
+	beq end
+	lda #1                  ; the '|' goes too
+	bne emit
+end:	lda #0
+emit:	sta wrapk
+	sty wrapl
+	ldx wrapx
+	lda wrapc
+	beq :+
+	lda wrapw
+	sec
+	sbc wrapl
+	lsr a
+	clc
+	adc wrapx
+	tax
+:	ldy #0
+copy:	cpy wrapl
+	beq copied
+	lda (ptr),y
+	sta tbuf,x
+	inx
+	iny
+	bne copy
+copied:	lda wrapl
+	clc
+	adc wrapk
+	clc
+	adc ptr
+	sta ptr
+	bcc :+
+	inc ptr+1
+:	ldy #0
+	lda (ptr),y
+	bne more
+	clc
+	rts
+more:	sec
+	rts
+.endproc
+
+; PPUADDR = $2400 + X * 32 + A: column A, row X of nametable 1 (the pages)
+.proc ppu_nt1
+	sta tmp
+	txa
+	lsr a
+	lsr a
+	lsr a
+	ora #$24
+	bit PPUSTATUS
+	sta PPUADDR
+	txa
+	asl a
+	asl a
+	asl a
+	asl a
+	asl a
+	ora tmp
+	sta PPUADDR
+	rts
+.endproc
+
+; Writes the text at ptr onto the page, wrapped to width A starting at column fbx, row fby, at most X lines
+; (rendering is off). Lines are centred when wrapc is set.
+.proc print_wrap
+	sta fbw
+	stx fbh
+line:	jsr clear_tbuf
+	lda fbw
+	ldx #0
+	jsr wrap_line
+	php
+	lda fbx
+	ldx fby
+	jsr ppu_nt1
+	ldx #0
+:	lda tbuf,x
+	sta PPUDATA
+	inx
+	cpx fbw
+	bne :-
+	inc fby
+	plp
+	bcc done
+	dec fbh
+	bne line
+done:	rts
+.endproc
+
+; Draws an empty framed box on the page: fbx, fby = top-left tile, fbw, fbh = size in tiles (rendering is off).
+.proc draw_box
+	lda #T_FTL
+	sta fbl
+	lda #T_FT
+	sta fbm
+	lda #T_FTR
+	sta fbr
+	ldx fby
+	jsr box_row
+	lda #T_FL
+	sta fbl
+	lda #' '
+	sta fbm
+	lda #T_FR
+	sta fbr
+	lda fby
+	sta fbrow
+:	inc fbrow
+	ldx fbrow
+	jsr box_row
+	lda fby
+	clc
+	adc fbh
+	sec
+	sbc #2
+	cmp fbrow
+	bne :-
+	lda #T_FBL
+	sta fbl
+	lda #T_FB
+	sta fbm
+	lda #T_FBR
+	sta fbr
+	ldx fbrow
+	inx
+	; falls through to the last row
+
+box_row:
+	lda fbx
+	jsr ppu_nt1
+	lda fbl
+	sta PPUDATA
+	ldy fbw
+	dey
+	dey
+:	lda fbm
+	sta PPUDATA
+	dey
+	bne :-
+	lda fbr
+	sta PPUDATA
+	rts
+.endproc

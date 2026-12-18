@@ -70,7 +70,7 @@ go:
 	lda py
 	cmp #8
 	bcc no
-	cmp #201
+	cmp #185
 	bcs no
 	stx ent_j
 	jsr box_free
@@ -416,7 +416,7 @@ chk:
 	lda e_y,x
 	cmp #8
 	bcc gone
-	cmp #209
+	cmp #193
 	bcs gone
 	clc
 	rts
@@ -640,6 +640,7 @@ out:	rts
 .proc render
 	lda #0
 	sta oam_pos
+	jsr draw_hearts
 	jsr draw_hero
 	jsr draw_crack
 	; entities, starting from a rotating slot so crowded scanlines flicker evenly
@@ -678,6 +679,48 @@ next:
 	inx
 	inx
 	bne :-
+out:	rts
+.endproc
+
+; The hearts in the status bar: two hit points each, a half heart for an odd one, at most eight.
+.proc draw_hearts
+	ldx #0
+loop:
+	txa
+	asl a
+	cmp maxhp
+	bcs out
+	sta tmp
+	lda hp
+	sec
+	sbc tmp                 ; hit points above this heart
+	bcc empty
+	beq empty
+	cmp #2
+	bcs full
+	lda #SPR_HEARTH
+	bne put
+full:	lda #SPR_HEART
+	bne put
+empty:	lda #SPR_HEART0
+put:	sta st
+	txa
+	asl a
+	asl a
+	asl a
+	clc
+	adc #16
+	sta sx
+	lda #215
+	sta sy
+	lda #0
+	sta sa
+	stx tmp2
+	jsr draw_spr8
+	ldx tmp2
+	inx
+	cpx #8
+	bne loop
 out:	rts
 .endproc
 
@@ -731,7 +774,7 @@ hostile:
 	clc
 	adc #32
 	sta st
-	lda #3
+	lda #1                  ; the dark sprite palette: wolves must show on grey cave floors too
 	sta sa
 	lda #0
 	sta sf

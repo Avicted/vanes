@@ -47,6 +47,24 @@ NENT    = 12
 ; progress flags
 F_BOSS      = $08
 
+; background tiles: the HUD icons (items use item + 2), the frame pieces; the font is at tile = ASCII code.
+; The hearts of the status bar are sprites (red is not in the HUD's palette): tiles of the sprite table
+SPR_HEART  = 58
+SPR_HEARTH = 59
+SPR_HEART0 = 81
+T_PICK   = 17
+T_SWORDI = 18
+T_SUN    = 19
+T_MOON   = 20
+T_FTL    = 22
+T_FT     = 23
+T_FTR    = 24
+T_FL     = 25
+T_FR     = 26
+T_FBL    = 27
+T_FB     = 28
+T_FBR    = 29
+
 ; items (inventory index, HUD icon tile = item + 2)
 I_WOOD = 1
 I_STONE = 2
@@ -85,9 +103,9 @@ B_STAIRS = 16
 B_GATE = 17
 B_BRICK = 18
 
-; the world lives in battery PRG-RAM: surface 96x56 blocks, caves 64x42, then the save block
+; the world lives in battery PRG-RAM: surface 96x52 blocks, caves 64x39, then the save block
 WORLD   = $6000
-WORLD_C = $7500
+WORLD_C = $6000 + 96 * 52
 SAVE    = $7F80
 
 SURF_W = 96
@@ -191,12 +209,32 @@ rows:      .res 1
 oam: .res 256
 
 .segment "BSS"
-room_buf:  .res 256       ; the 16x14 blocks of the screen on view (a copy: edits go to the world as well)
+room_buf:  .res 256       ; the 16x13 blocks of the screen on view (a copy: edits go to the world as well)
 attrbuf:   .res 64
 inv:       .res 16        ; item counts
 pal_buf:   .res 16        ; background palettes the NMI copies out
 tbuf:      .res 64        ; text scratch, also the HUD rows while they are built
-hud_buf:   .res 64        ; what the NMI copies into the status bar
+hud_buf:   .res 64        ; what the NMI copies to the PPU: the status bar, or the detail rows of the crafting page
+hud_hi:    .res 1         ; ... and where to (PPU address of the first row)
+hud_lo:    .res 1
+; wrapped text, see wrap_line
+wrapw:     .res 1
+wrapx:     .res 1
+wrapl:     .res 1
+wrapk:     .res 1
+wrapb:     .res 1
+wrapc:     .res 1
+; framed boxes on the pages, see draw_box
+fbx:       .res 1
+fby:       .res 1
+fbw:       .res 1
+fbh:       .res 1
+fbrow:     .res 1
+fbl:       .res 1
+fbm:       .res 1
+fbr:       .res 1
+why:       .res 1         ; can_craft: 0 yes, 1 needs a workbench, 2 a furnace, 3 no upgrade, 4 short of items
+txt:       .res 64        ; text composed at run time
 vq_buf:    .res 48        ; VRAM patches: address high, address low, value
 e_type:    .res 16
 e_x:       .res 16
@@ -250,4 +288,38 @@ loop:	lda str,x
 	inx
 	bne loop
 done:
+.endmacro
+
+.macro BOX col, row, w, h
+	lda #col
+	sta fbx
+	lda #row
+	sta fby
+	lda #w
+	sta fbw
+	lda #h
+	sta fbh
+	jsr draw_box
+.endmacro
+
+; wrapped text: width and number of lines at most, centred when `centre` is 1
+.macro WRAP col, row, width, lines, centre, text
+	.local str
+	.pushseg
+	.segment "RODATA"
+str:	.asciiz text
+	.popseg
+	lda #<str
+	sta ptr
+	lda #>str
+	sta ptr+1
+	lda #col
+	sta fbx
+	lda #row
+	sta fby
+	lda #centre
+	sta wrapc
+	lda #width
+	ldx #lines
+	jsr print_wrap
 .endmacro

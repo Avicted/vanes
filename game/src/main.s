@@ -167,9 +167,9 @@ nopal:
 	lda hud_dirty
 	beq novq_hud
 	bit PPUSTATUS
-	lda #$23
+	lda hud_hi
 	sta PPUADDR
-	lda #$80
+	lda hud_lo
 	sta PPUADDR
 	ldx #0
 :	lda hud_buf,x
@@ -227,7 +227,7 @@ done:
 
 .segment "RODATA"
 ; Blocks, see tools/blocks.py: tiles BASE+4N .. BASE+4N+3 make block N.
-BLOCK_BASE = 91
+BLOCK_BASE = 128
 NBLOCKS    = 19
 mt_tl:    .repeat NBLOCKS, i
 	.byte BLOCK_BASE + 4 * i
@@ -250,7 +250,7 @@ mt_solid: .byte    0,    0,   1,   1,    0,   0,   1,    1,   1,   1,   0,   1, 
 
 palette:
 	.byte $0F, $09, $19, $29,  $0F, $02, $12, $32,  $0F, $06, $17, $37,  $0F, $00, $10, $30
-	.byte $0F, $27, $16, $07,  $0F, $2A, $1A, $0A,  $0F, $25, $14, $03,  $0F, $00, $10, $30
+	.byte $0F, $27, $16, $07,  $0F, $0F, $00, $30,  $0F, $25, $14, $03,  $0F, $00, $10, $30
 
 .segment "VECTORS"
 	.word nmi, reset, irq
