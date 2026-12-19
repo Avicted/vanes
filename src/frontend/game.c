@@ -8,17 +8,32 @@
 
 #define REWIND_STATES 300 // every other frame: about 10 seconds
 
+// The last path separator; Windows paths may use either kind.
+static const char *
+last_sep(const char *path)
+{
+	const char *slash = strrchr(path, '/');
+#ifdef _WIN32
+	const char *back = strrchr(path, '\\');
+	if (back != NULL && (slash == NULL || back > slash))
+	{
+		slash = back;
+	}
+#endif
+	return slash;
+}
+
 const char *
 path_base(const char *path)
 {
-	const char *slash = strrchr(path, '/');
+	const char *slash = last_sep(path);
 	return slash != NULL ? slash + 1 : path;
 }
 
 void
 path_dir(const char *path, char *out, size_t cap)
 {
-	const char *slash = strrchr(path, '/');
+	const char *slash = last_sep(path);
 	if (slash == NULL)
 	{
 		snprintf(out, cap, ".");
@@ -27,10 +42,53 @@ path_dir(const char *path, char *out, size_t cap)
 	{
 		snprintf(out, cap, "/");
 	}
+#ifdef _WIN32
+	else if (slash == path + 2 && path[1] == ':')
+	{
+		snprintf(out, cap, "%.3s", path); // "C:\x.nes" -> "C:\", not the drive's current folder
+	}
+#endif
 	else
 	{
 		snprintf(out, cap, "%.*s", (int)(slash - path), path);
 	}
+}
+
+// The absolute form of `path` in `out` (forward slashes only); false when it does not resolve.
+bool
+path_resolve(const char *path, char *out, size_t cap)
+{
+	char full[PATH_MAX];
+#ifdef _WIN32
+	if (_fullpath(full, path, sizeof full) == NULL)
+	{
+		return false;
+	}
+	for (char *c = full; *c != '\0'; c++)
+	{
+		*c = *c == '\\' ? '/' : *c;
+	}
+#else
+	if (realpath(path, full) == NULL)
+	{
+		return false;
+	}
+#endif
+	snprintf(out, cap, "%s", full);
+	return true;
+}
+
+// Where the bundled Hollowdeep ROM is: next to the program (the release zip), else where `make game` puts it.
+const char *
+game_rom_path(void)
+{
+	static char path[PATH_CAP];
+	snprintf(path, sizeof path, "%shollowdeep.nes", GetApplicationDirectory());
+	if (FileExists(path))
+	{
+		return path;
+	}
+	return "build/game/hollowdeep.nes";
 }
 
 // "dir/Game (USA).nes" -> "Game (USA)"
@@ -147,8 +205,10 @@ game_open(app_t *app, const char *path)
 	game_close(game);
 	game->nes = nes;
 	// An absolute path keeps the recent list and the save files right when the working directory changes.
-	char full[PATH_MAX];
-	snprintf(game->rom, sizeof game->rom, "%s", realpath(path, full) != NULL ? full : path);
+	if (!path_resolve(path, game->rom, sizeof game->rom))
+	{
+		snprintf(game->rom, sizeof game->rom, "%s", path);
+	}
 	rom_title(game->rom, game->name, sizeof game->name);
 	game->have_sav = nes_save_path(game->rom, game->sav, sizeof game->sav);
 	if (game->have_sav && nes_load_save(nes, game->sav) != NES_OK)

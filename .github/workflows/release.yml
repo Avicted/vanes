@@ -1,0 +1,69 @@
+# Builds vanes-windows.zip. Prefers the self-hosted runner on the maintainer's PC (label vanes-local) when it is
+# online, else falls back to a GitHub-hosted runner. A pushed v* tag also publishes a GitHub Release.
+# No pull_request trigger on purpose: a self-hosted runner must never run code from forks.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pick-runner:
+    runs-on: ubuntu-latest
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        run: |
+          runner='"ubuntu-latest"'
+          if [ -n "$GH_TOKEN" ]; then
+            online=$(gh api "repos/${{ github.repository }}/actions/runners" \
+              --jq '[.runners[] | select(.status == "online" and any(.labels[]; .name == "vanes-local"))] | length' \
+              2>/dev/null || echo 0)
+            if [ "$online" -gt 0 ]; then
+              runner='["self-hosted","vanes-local"]'
+            fi
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          echo "Using runner: $runner"
+
+  build:
+    needs: pick-runner
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.runner) }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # The self-hosted PC already has these; installing is only for the GitHub-hosted fallback.
+      - name: Install toolchain (GitHub-hosted only)
+        if: runner.environment == 'github-hosted'
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64 cc65 python3 zip xxd
+
+      - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: build/win/raylib
+          key: raylib-win-${{ hashFiles('tools/build-windows.sh') }}
+
+      - name: Build
+        run: tools/build-windows.sh zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vanes-windows
+          path: build/dist/vanes-windows.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/dist/vanes-windows.zip \
+            --title "vanes $GITHUB_REF_NAME" --generate-notes

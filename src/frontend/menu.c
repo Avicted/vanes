@@ -14,8 +14,6 @@
 #include <unistd.h>
 
 #define MAX_ITEMS 768
-// Where `make game` puts the Hollowdeep ROM, relative to the working directory.
-#define GAME_ROM  "build/game/hollowdeep.nes"
 #define LABEL_CAP 272
 #define MAX_DEPTH 8
 
@@ -254,10 +252,19 @@ static void
 browse_dir(menu_t *m, app_t *app, const char *dir)
 {
 	char real[PATH_MAX];
-	if (realpath(dir, real) == NULL)
+	if (!path_resolve(dir, real, sizeof real))
 	{
+#ifdef _WIN32
+		snprintf(real, sizeof real, "C:/");
+#else
 		snprintf(real, sizeof real, "/");
+#endif
 	}
+#ifdef _WIN32
+	const bool at_root = real[0] != '\0' && real[1] == ':' && real[2] == '/' && real[3] == '\0';
+#else
+	const bool at_root = strcmp(real, "/") == 0;
+#endif
 	DIR *d = opendir(real);
 	if (d == NULL)
 	{
@@ -270,7 +277,7 @@ browse_dir(menu_t *m, app_t *app, const char *dir)
 	{
 		add(m, IT_PAL_BUILTIN, 0, "(built-in palette)");
 	}
-	if (strcmp(real, "/") != 0)
+	if (!at_root)
 	{
 		add(m, IT_BROWSE, 0, "../");
 	}
@@ -360,7 +367,7 @@ build_items(menu_t *m, const app_t *app)
 			add(m, IT_RESUME, 0, "Resume");
 		}
 		add(m, IT_OPEN, 0, "Open ROM...");
-		if (access(GAME_ROM, R_OK) == 0)
+		if (access(game_rom_path(), R_OK) == 0)
 		{
 			add(m, IT_GAME, 0, "Play Hollowdeep");
 		}
@@ -610,7 +617,7 @@ activate(menu_t *m, app_t *app, const item_t *it, int dir)
 		}
 		break;
 	case IT_GAME:
-		if (enter && game_open(app, GAME_ROM))
+		if (enter && game_open(app, game_rom_path()))
 		{
 			app->paused = false;
 			menu_close(m, app);

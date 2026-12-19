@@ -224,6 +224,13 @@ path_base(const char *path);
 void
 path_dir(const char *path, char *out, size_t cap);
 
+bool
+path_resolve(const char *path, char *out, size_t cap);
+
+// The Hollowdeep ROM that ships with the program, or where `make game` builds it.
+const char *
+game_rom_path(void);
+
 void
 game_close(game_t *game);
 

@@ -36,13 +36,31 @@ config_defaults(settings_t *cfg)
 	}
 }
 
+static void
+mkdir_one(const char *path)
+{
+#ifdef _WIN32
+	(void)mkdir(path);
+#else
+	(void)mkdir(path, 0755);
+#endif
+}
+
 static bool
 config_path(char *out, size_t cap, bool make_dir)
 {
 	const char *xdg = getenv("XDG_CONFIG_HOME");
 	const char *home = getenv("HOME");
 	char dir[PATH_CAP];
-	if (xdg != NULL && xdg[0] == '/')
+	const char *appdata = NULL;
+#ifdef _WIN32
+	appdata = getenv("APPDATA");
+#endif
+	if (appdata != NULL && appdata[0] != '\0')
+	{
+		snprintf(dir, sizeof dir, "%s", appdata);
+	}
+	else if (xdg != NULL && xdg[0] == '/')
 	{
 		snprintf(dir, sizeof dir, "%s", xdg);
 	}
@@ -58,8 +76,8 @@ config_path(char *out, size_t cap, bool make_dir)
 	snprintf(sub, sizeof sub, "%s/vanes", dir);
 	if (make_dir)
 	{
-		(void)mkdir(dir, 0755);
-		(void)mkdir(sub, 0755);
+		mkdir_one(dir);
+		mkdir_one(sub);
 	}
 	const int n = snprintf(out, cap, "%s/vanes.ini", sub);
 	return n > 0 && (size_t)n < cap;

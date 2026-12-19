@@ -8,3 +8,4 @@ compile_commands.json
 .cache/
 screenshot*.png
 __pycache__/
+actions-runner/

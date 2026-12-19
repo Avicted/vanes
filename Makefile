@@ -158,6 +158,16 @@ vendor:
 	cp $(VA_C_LIBS)/include/va_*.h third_party/va/
 	echo "https://github.com/Avicted/va_c_libs $$(git -C $(VA_C_LIBS) rev-parse HEAD) ($$(date +%F))" > third_party/va/VERSION
 
+## windows: cross-build build/win/vanes.exe with mingw-w64 (builds raylib for Windows on first run)
+.PHONY: windows
+windows:
+	tools/build-windows.sh exe
+
+## dist-windows: the zip for Windows friends: build/dist/vanes-windows.zip (vanes.exe + Hollowdeep + README)
+.PHONY: dist-windows
+dist-windows:
+	tools/build-windows.sh zip
+
 ## clean: remove build/
 .PHONY: clean
 clean:
