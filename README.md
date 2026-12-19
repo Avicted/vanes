@@ -9,13 +9,12 @@ A top-down mining-and-crafting game for the NES, written in 6502 assembly, plus 
 
 ## The game
 
-- **A world that is different every time.** Forests, lakes and stone outcrops on the surface, a cave network below.
-- **Craft your way down.** Wood, stone, iron, then crystal: 13 recipes from a workbench to the crystal pickaxe.
-- **Mine, build, survive.** Dig out stone and ore, place blocks anywhere, eat what the grazers drop.
-- **Nights bite.** Wolves come out after dusk unless a torch is near. Slimes and spitters wait in the caves.
-- **A boss.** Break the sealed gate in the far cave and meet the Core Guardian.
-- **Real NES hardware features:** MMC3 cartridge, chiptune music and effects, a battery save that stores every
-  change you make to the world.
+- A generated world: forests, lakes and stone on the surface, caves below.
+- 13 recipes, from a workbench to the crystal pickaxe (wood, stone, iron, crystal).
+- Mine stone and ore, place blocks anywhere, eat what the grazers drop.
+- Wolves come out after dusk unless a torch is near. Slimes and spitters live in the caves.
+- Break the sealed gate in the far cave to meet the Core Guardian.
+- MMC3 cartridge, music and sound effects, and a battery save that keeps every change you make to the world.
 
 Hollowdeep is a normal `.nes` ROM. It has only been run on the emulator below, not on hardware or another emulator.
 

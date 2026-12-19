@@ -11,7 +11,7 @@ Locally: `make dist-windows` (needs `mingw-w64`, `cc65`, `zip`, `xxd`; `wine bui
 
     make new-version VERSION=v0.1.0   # runs the tests, tags and pushes
 
-Send friends the Releases page link; they download `vanes-windows.zip`, extract it and run `vanes.exe`.
+Users download `vanes-windows.zip` from the Releases page, extract it and run `vanes.exe`.
 Downloads work without a GitHub login only while the repo is public.
 
 ## One-time setup on the PC

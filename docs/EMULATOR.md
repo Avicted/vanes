@@ -37,32 +37,52 @@ open ROM (a file browser), recent ROMs, save states with a slot picker and thumb
 and gameplay settings, quit. Settings and the recent list live in `$XDG_CONFIG_HOME/vanes/vanes.ini`
 (`~/.config/vanes/vanes.ini`).
 
-Default keys, all rebindable in the menu (Input) for two players: player 1 arrows, `Z` = B, `X` = A, `Enter` = Start,
-right `Shift` = Select; player 2 `WASD`, `G` = B, `H` = A, `Y` = Start, `T` = Select. The first connected gamepad
-is player 1 and the second player 2 (d-pad or left stick, east = A, south or west = B), also when plugged in
-mid-game. Other keys: `R` reset, `P` pause, `F5` save state, `F9` load state, `[` and `]` pick the state slot (0 to 9;
-slot 0 is `<rom>.state`, the others `<rom>.stateN`), hold `Tab` (or R1/R2) to fast-forward, hold `Backspace` (or
-L1/L2) to rewind about 10 seconds, `F3` frame rate, `F11` or `Alt+Enter` fullscreen, `F8` screenshot (next to the ROM, or in
-`shots_dir`). Video options: integer, fit or stretch scaling, 8:7 pixel aspect, overscan crop, a CRT shader (curved glass, beam-width scanlines, aperture grille, glow, vignette; the curvature
-can be turned off), a smooth filter and a `.pal` palette file. The UI is set in Inter (SIL OFL, `third_party/fonts`).
-Frames are paced by vsync: on a 60, 120, 180 or 240 Hz monitor one console frame is shown every n-th vblank, and the
-sound follows the picture through a resampler that nudges its rate by up to 0.5 %; on other monitors a timer paces
-the frames at 60.10 Hz. F3 shows the frame rate and which of the two is in use.
+Keys, all rebindable in the menu (Input):
 
-`vanes-headless ROM.nes` prints what the cartridge is. `--steps N` runs N instructions.
-`--frames N` runs N frames, prints a `va_hash` fingerprint of the last picture, and `--ppm out.ppm` also
-writes it. `--blargg` runs a test ROM that reports through `$6000` and prints its verdict.
-`--wav out.wav` (with `--frames`) writes the sound as a mono 48 kHz WAV.
-`--replay FILE` (with `--frames`) takes player 1's buttons from FILE, one byte per frame, as the window's `--replay`
-does, and `--rgb out.rgb` appends every frame as raw 256x240 RGB24, which is how `make video` records.
-`--press 300:S,310:,600:RA` (with `--frames`) holds buttons from a frame on (`A B E`=select `S`=start `U D L R`),
-which gets real games past their title screens; `tests/run_games.sh OUTDIR ROM...` uses it to boot a pile of
-ROMs and write a picture of each.
-`--poke 25:6c=5,40:70=1` (with `--frames`) writes CPU memory at the start of a frame and `--peek 6c,70` prints memory
-after the run (hexadecimal); `game/test.sh` uses both to script and check the bundled game.
-`--nestest nestest.log` runs the nestest ROM from `$C000` and compares registers and cycles with the
-reference log before every instruction (neither file is included; get them from the nestest
-distribution).
+| Key | |
+|---|---|
+| Arrows, `Z` = B, `X` = A, `Enter` = Start, right `Shift` = Select | player 1 |
+| `WASD`, `G` = B, `H` = A, `Y` = Start, `T` = Select | player 2 |
+| `R` / `P` | reset / pause |
+| `F5` / `F9` | save / load state |
+| `[` `]` | pick the state slot (0 to 9; slot 0 is `<rom>.state`, the others `<rom>.stateN`) |
+| hold `Tab` (or R1/R2) | fast-forward |
+| hold `Backspace` (or L1/L2) | rewind about 10 seconds |
+| `F3` | frame rate and pacing mode |
+| `F11` or `Alt+Enter` | fullscreen |
+| `F8` | screenshot (next to the ROM, or in `shots_dir`) |
+
+The first connected gamepad is player 1 and the second player 2 (d-pad or left stick, east = A, south or west = B),
+also when plugged in mid-game.
+
+Video options: integer, fit or stretch scaling, 8:7 pixel aspect, overscan crop, a CRT shader (curved glass,
+beam-width scanlines, aperture grille, glow, vignette; the curvature can be turned off), a smooth filter and a `.pal`
+palette file. The UI is set in Inter (SIL OFL, `third_party/fonts`).
+
+Frames are paced by vsync: on a 60, 120, 180 or 240 Hz monitor one console frame is shown every n-th vblank, and the
+sound follows the picture through a resampler that nudges its rate by up to 0.5 %. On other monitors a timer paces
+the frames at 60.10 Hz. F3 shows which of the two is in use.
+
+## Headless runner
+
+`vanes-headless ROM.nes` prints what the cartridge is. Options:
+
+| Option | |
+|---|---|
+| `--steps N` | run N instructions |
+| `--frames N` | run N frames and print a `va_hash` fingerprint of the last picture |
+| `--ppm out.ppm` | with `--frames`, also write the last picture |
+| `--blargg` | run a test ROM that reports through `$6000` and print its verdict |
+| `--wav out.wav` | with `--frames`, write the sound as a mono 48 kHz WAV |
+| `--replay FILE` | with `--frames`, take player 1's buttons from FILE, one byte per frame (the window has `--replay` too) |
+| `--rgb out.rgb` | append every frame as raw 256x240 RGB24 (how `make video` records) |
+| `--press 300:S,310:,600:RA` | with `--frames`, hold buttons from a frame on (`A B E`=select `S`=start `U D L R`) |
+| `--poke 25:6c=5,40:70=1` | with `--frames`, write CPU memory at the start of a frame (hexadecimal) |
+| `--peek 6c,70` | print memory after the run (hexadecimal) |
+| `--nestest nestest.log` | run the nestest ROM from `$C000` and compare registers and cycles with the reference log before every instruction (neither file is included; get them from the nestest distribution) |
+
+`--press` gets real games past their title screens; `tests/run_games.sh OUTDIR ROM...` uses it to boot a pile of ROMs
+and write a picture of each. `game/test.sh` uses `--poke` and `--peek` to script and check the bundled game.
 
 ## Hollowdeep
 
@@ -85,4 +105,4 @@ builds `build/game/hollowdeep.nes` (needs ca65/ld65), `make play` opens it, `mak
 
 ## License
 
-The vendored headers are MPL-2.0. A license for vanes itself has not been chosen yet.
+MPL-2.0, see [LICENSE](../LICENSE). The vendored headers are MPL-2.0 too.

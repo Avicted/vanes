@@ -51,7 +51,6 @@ paths work; `result 00` is a pass). Every change keeps those green.
 - Frontend: turbo buttons.
 - Optional: PAL timing, a `--ppm` fingerprint suite so the screen-only ROMs run unattended, a CI target running every
   ROM that has a `$6000` verdict.
-- A licence for vanes. None is chosen yet (the README says so); decide before publishing.
 
 ## Timing notes
 
