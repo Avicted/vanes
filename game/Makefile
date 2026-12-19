@@ -17,7 +17,7 @@ $(OUT)/tiles.chr: assets/chr/tiles.txt $(OUT)/blocks.txt tools/chr.py tools/font
 
 $(OUT)/world.inc: tools/world.py
 	@mkdir -p $(OUT)
-	python3 tools/world.py $@ $(OUT)/world.png
+	python3 tools/world.py $@
 
 $(OUT)/music.inc: assets/music.txt tools/music.py
 	@mkdir -p $(OUT)
