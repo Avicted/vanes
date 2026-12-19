@@ -1,4 +1,4 @@
-# Emberwatch build. ca65/ld65 come from CC65_BIN (default: ~/toolchains/cc65-src/bin, else PATH).
+# Hollowdeep build. ca65/ld65 come from CC65_BIN (default: ~/toolchains/cc65-src/bin, else PATH).
 CC65_BIN ?= $(HOME)/toolchains/cc65-src/bin
 CA65 := $(shell [ -x $(CC65_BIN)/ca65 ] && echo $(CC65_BIN)/ca65 || echo ca65)
 LD65 := $(shell [ -x $(CC65_BIN)/ld65 ] && echo $(CC65_BIN)/ld65 || echo ld65)

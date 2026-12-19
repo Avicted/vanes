@@ -2,10 +2,10 @@
 
 The five milestones are done: CPU, cartridge, PPU, controllers and the raylib window (1 to 2), APU and sound (3),
 mappers and battery saves (4), and cycle-interleaved timing plus the frontend (5). What is left is a list of
-leftovers, below. The test ROMs live in `/home/avic/projects/probe/nes-test-roms`.
+leftovers, below. The test ROMs live in `third_party/nes-test-roms` (a checkout of github.com/christopherpow/nes-test-roms, not vendored; or set `ROMS=`).
 
 Check the state with `make test asan analyze format-check nestest`, then `make headless` and
-`tests/run_roms.sh $(cd /home/avic/projects/probe/nes-test-roms; ls ppu_vbl_nmi/rom_singles/*.nes)` (any ROM
+`tests/run_roms.sh $(cd third_party/nes-test-roms; ls ppu_vbl_nmi/rom_singles/*.nes)` (any ROM
 paths work; `result 00` is a pass). Every change keeps those green.
 
 ## Status

@@ -125,8 +125,8 @@ build/gcc/vanes: $(FRONTEND) $(wildcard src/frontend/*.h) $(CORE) $(HEADERS) $(F
 	@mkdir -p $(@D)
 	gcc $(CFLAGS) -Isrc/frontend -Ibuild/gen $(FRONTEND) $(CORE) -o $@ -lm $$(pkg-config --cflags --libs raylib)
 
-## nestest: run nestest against its log; ROMS=dir holding nestest.nes and nestest.log (default: the probe collection)
-ROMS ?= /home/avic/projects/probe/nes-test-roms/other
+## nestest: run nestest against its log; ROMS=dir holding nestest.nes and nestest.log (default: third_party/nes-test-roms/other, a git-ignored checkout of christopherpow/nes-test-roms)
+ROMS ?= third_party/nes-test-roms/other
 .PHONY: nestest
 nestest: build/gcc/vanes-headless
 	build/gcc/vanes-headless $(ROMS)/nestest.nes --nestest $(ROMS)/nestest.log
@@ -172,3 +172,12 @@ dist-windows:
 .PHONY: clean
 clean:
 	rm -rf build
+
+## new-version: tag and push a release, which triggers the release workflow. Usage: make new-version VERSION=v0.1.0
+.PHONY: new-version
+new-version:
+	@case "$(VERSION)" in v[0-9]*) ;; *) echo "usage: make new-version VERSION=vX.Y.Z"; exit 1;; esac
+	@test -z "$$(git status --porcelain)" || { echo "working tree not clean"; exit 1; }
+	$(MAKE) test
+	git tag -a $(VERSION) -m "vanes $(VERSION)"
+	git push origin HEAD $(VERSION)

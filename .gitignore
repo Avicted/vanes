@@ -9,3 +9,4 @@ compile_commands.json
 screenshot*.png
 __pycache__/
 actions-runner/
+third_party/nes-test-roms/

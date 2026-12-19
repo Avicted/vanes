@@ -47,4 +47,5 @@ status are in [docs/EMULATOR.md](docs/EMULATOR.md); the game's status is in [gam
 
 ## License
 
-The vendored headers are MPL-2.0. A license for vanes itself has not been chosen yet.
+vanes and Hollowdeep are MPL-2.0 (see [LICENSE](LICENSE)), like the vendored va_c_libs headers.
+The Inter font is under the SIL OFL ([third_party/fonts/OFL.txt](third_party/fonts/OFL.txt)).
