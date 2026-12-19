@@ -11,7 +11,8 @@ static void
 usage(void)
 {
 	fprintf(stderr, "usage: vanes-headless ROM.nes [--steps N] [--frames N [--ppm out.ppm]] [--blargg] "
-					"[--wav out.wav] [--press FRAME:BUTTONS,...] [--poke FRAME:ADDR=VAL,...] [--peek ADDR,...] "
+					"[--wav out.wav] [--replay FILE] [--rgb out.rgb] [--press FRAME:BUTTONS,...] [--poke "
+					"FRAME:ADDR=VAL,...] [--peek ADDR,...] "
 					"[--nestest nestest.log] [--stdio]\n");
 }
 
@@ -199,6 +200,18 @@ run_nestest(nes_t *nes, const char *log_path)
 	return status;
 }
 
+// Writes the framebuffer as raw RGB24 pixels, 256x240.
+static void
+write_rgb(const nes_ppu_t *ppu, FILE *f)
+{
+	for (size_t i = 0; i < sizeof ppu->fb / sizeof ppu->fb[0]; i++)
+	{
+		const uint32_t rgb = nes_ppu_rgb(ppu->fb[i]);
+		const uint8_t px[3] = {(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb};
+		(void)fwrite(px, 1, sizeof px, f);
+	}
+}
+
 // Writes the framebuffer as a binary PPM.
 static bool
 write_ppm(const nes_ppu_t *ppu, const char *path)
@@ -209,12 +222,7 @@ write_ppm(const nes_ppu_t *ppu, const char *path)
 		return false;
 	}
 	(void)fprintf(f, "P6\n%d %d\n255\n", NES_SCREEN_W, NES_SCREEN_H);
-	for (size_t i = 0; i < sizeof ppu->fb / sizeof ppu->fb[0]; i++)
-	{
-		const uint32_t rgb = nes_ppu_rgb(ppu->fb[i]);
-		const uint8_t px[3] = {(uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb};
-		(void)fwrite(px, 1, sizeof px, f);
-	}
+	write_rgb(ppu, f);
 	return fclose(f) == 0;
 }
 
@@ -438,6 +446,8 @@ main(int argc, char **argv)
 	const char *nestest_log = NULL;
 	const char *ppm_path = NULL;
 	const char *wav_path = NULL;
+	const char *replay_path = NULL;
+	const char *rgb_path = NULL;
 	long steps = 0;
 	long frames = 0;
 	bool blargg = false;
@@ -464,6 +474,14 @@ main(int argc, char **argv)
 		else if (strcmp(argv[i], "--wav") == 0 && i + 1 < argc)
 		{
 			wav_path = argv[++i];
+		}
+		else if (strcmp(argv[i], "--replay") == 0 && i + 1 < argc)
+		{
+			replay_path = argv[++i];
+		}
+		else if (strcmp(argv[i], "--rgb") == 0 && i + 1 < argc)
+		{
+			rgb_path = argv[++i];
 		}
 		else if (strcmp(argv[i], "--press") == 0 && i + 1 < argc)
 		{
@@ -563,12 +581,37 @@ main(int argc, char **argv)
 			nes_destroy(nes);
 			return 1;
 		}
+		FILE *replay = replay_path != NULL ? fopen(replay_path, "rb") : NULL;
+		FILE *rgb = rgb_path != NULL ? fopen(rgb_path, "wb") : NULL;
+		if ((replay_path != NULL && replay == NULL) || (rgb_path != NULL && rgb == NULL))
+		{
+			perror(replay_path != NULL && replay == NULL ? replay_path : rgb_path);
+			if (replay != NULL)
+			{
+				fclose(replay);
+			}
+			if (rgb != NULL)
+			{
+				fclose(rgb);
+			}
+			if (wav.f != NULL)
+			{
+				(void)wav_close(&wav);
+			}
+			nes_destroy(nes);
+			return 1;
+		}
 		size_t next_press = 0;
 		for (long i = 0; i < frames; i++)
 		{
 			while (next_press < press_count && presses[next_press].frame <= i)
 			{
 				nes->pad[0] = presses[next_press++].buttons;
+			}
+			if (replay != NULL)
+			{
+				const int b = fgetc(replay); // one byte of buttons per frame, nothing after the end
+				nes->pad[0] = b == EOF ? 0 : (uint8_t)b;
 			}
 			for (size_t k = 0; k < poke_count; k++)
 			{
@@ -578,10 +621,23 @@ main(int argc, char **argv)
 				}
 			}
 			nes_run_frame(nes);
+			if (rgb != NULL)
+			{
+				write_rgb(&nes->ppu, rgb);
+			}
 			if (wav.f != NULL)
 			{
 				wav_drain(&wav, &nes->apu);
 			}
+		}
+		if (replay != NULL)
+		{
+			fclose(replay);
+		}
+		if (rgb != NULL && fclose(rgb) != 0)
+		{
+			fprintf(stderr, "cannot write %s\n", rgb_path);
+			status = 1;
 		}
 		if (wav.f != NULL && !wav_close(&wav))
 		{

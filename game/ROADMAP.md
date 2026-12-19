@@ -3,7 +3,7 @@
 An original top-down mining and crafting game for Vanes. It replaced the earlier Emberwatch action-RPG (still in git
 history). ca65 assembly, MMC3 cartridge with battery RAM.
 
-Build and test: `make game`, `make play`, `make game-test` (from the repo root). To look at the art without a window:
+Build and test: `make game`, `make play`, `make game-test` (from the repo root); `make video` renders the README clips from the bot's run. To look at the art without a window:
 `tools/preview.py` renders the CHR in the game's palettes, `tools/ppm2png.py` turns the headless runner's screenshots into PNGs. `make -C game START=n` starts in
 row n of the world grid (a debug aid for screenshots).
 

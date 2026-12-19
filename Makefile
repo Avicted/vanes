@@ -52,16 +52,26 @@ help:
 		awk -F': ' '{ name = substr($$1, 4); d = $$0; sub(/^[^:]*: /, "", d); \
 		printf "  \033[36m%-14s\033[0m %s\n", name, d }'
 
-## autoplay: a bot plays Hollowdeep from the title to the ending in the window, silently (replay cached in build/game/)
-.PHONY: autoplay
-autoplay: game headless window
-	@set -e; d=build/game/autoplay; mkdir -p $$d; cp build/game/hollowdeep.nes $$d/play.nes; \
+# The bot's playthrough of Hollowdeep as a replay file (one button byte per frame); cached until the ROM changes.
+.PHONY: replay
+replay: game headless
+	@set -e; d=build/game/autoplay; mkdir -p $$d; \
 	if [ ! -s build/game/autoplay.replay ] || [ build/game/hollowdeep.nes -nt build/game/autoplay.replay ]; then \
 		echo "recording the bot's playthrough..."; cp build/game/hollowdeep.nes $$d/rec.nes; \
 		python3 game/tools/bot.py $$d/rec.nes build/game/labels.txt build/gcc/vanes-headless build/game/world.inc \
 			build/game/autoplay.replay; \
-	fi; \
-	build/gcc/vanes $$d/play.nes --replay build/game/autoplay.replay
+	fi
+
+## autoplay: a bot plays Hollowdeep from the title to the ending in the window, silently (replay cached in build/game/)
+.PHONY: autoplay
+autoplay: replay window
+	cp build/game/hollowdeep.nes build/game/autoplay/play.nes
+	build/gcc/vanes build/game/autoplay/play.nes --replay build/game/autoplay.replay
+
+## video: render the README clips (docs/media/hollowdeep.mp4 and .gif) from the bot's playthrough (needs ffmpeg)
+.PHONY: video
+video: replay
+	game/tools/video.sh build/game/hollowdeep.nes build/game/autoplay.replay build/gcc/vanes-headless build/game/video docs/media
 
 ## game: build the Hollowdeep NES game into build/game/hollowdeep.nes (needs ca65/ld65, see game/Makefile)
 .PHONY: game
